@@ -287,6 +287,24 @@ const tests = [
   },
   {
     args: {
+      listen: () => { throw new Error('Failure'); },
+      received: [{type: '64', value: '00', withReply: true}],
+    },
+    description: 'A listener that throws is reported and does not throw',
+    expected: {
+      got: [{
+        err: [
+          503,
+          'UnexpectedErrorInMessageListener',
+          {err: new Error('Failure')},
+        ],
+      }],
+      sent: [],
+    },
+    method: serve,
+  },
+  {
+    args: {
       listen: replyOfEachSize,
       received: [{type: '64', value: '00', withReply: true}],
     },

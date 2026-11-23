@@ -4,11 +4,11 @@ const {payViaPaymentDetails} = require('ln-service');
 const {probeForRoute} = require('ln-service');
 const {returnResult} = require('asyncjs-util');
 
+const {defaultSendMtokens} = require('./constants');
 const messagesForResponse = require('./messages_for_response');
+const {pathfindingTimeoutMs} = require('./constants');
 
-const defaultSendMtokens = '1000';
 const maxFeeMtok = (requested, received) => (received - requested).toString();
-const pathfindingTimeoutMs = 1000 * 60 * 10;
 
 /** Send a paid service response
 
@@ -19,7 +19,7 @@ const pathfindingTimeoutMs = 1000 * 60 * 10;
     ]
     [links]: [<URL String>]
     lnd: <Authenticated LND API Object>
-    mtokens: <Received Millitokens String>
+    mtokens: <Millitokens To Spend On The Response String>
     [nodes]: [<Node Public Key Hex String>]
     [paywall]: <Response Paywall BOLT 11 Payment Request String>
     [records]: [{

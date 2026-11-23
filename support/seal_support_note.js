@@ -1,14 +1,9 @@
-const {createCipheriv} = require('node:crypto');
-const {randomBytes} = require('node:crypto');
-
 const {maxSupportNoteBytes} = require('./constants');
-const supportNoteKey = require('./support_note_key');
-const {supportNoteSaltBytes} = require('./constants');
+const {sealToPreimage} = require('./../offers');
+const {supportNoteTag} = require('./constants');
 
-const algorithm = 'chacha20-poly1305';
-const bufferAsHex = buffer => Buffer.from(buffer).toString('hex');
-const lengthNonceBytes = 12;
-const lengthTagBytes = 16;
+const byteLength = text => Buffer.byteLength(text, 'utf8');
+const utf8AsHex = text => Buffer.from(text, 'utf8').toString('hex');
 
 /** Seal a support note of at most 128 bytes of UTF-8 text to the payment
   preimage of an invoice, with a random salt
@@ -35,29 +30,14 @@ module.exports = ({note, preimage, salt}) => {
     throw new Error('ExpectedNoteTextToSealSupportNote');
   }
 
-  const text = Buffer.from(note, 'utf8');
-
-  if (text.length > maxSupportNoteBytes) {
+  if (byteLength(note) > maxSupportNoteBytes) {
     throw new Error('ExpectedShorterNoteToSealSupportNote');
   }
 
-  const noteSalt = salt || bufferAsHex(randomBytes(supportNoteSaltBytes));
-
-  const {key} = supportNoteKey({preimage, salt: noteSalt});
-
-  const cipher = createCipheriv(
-    algorithm,
-    Buffer.from(key, 'hex'),
-    Buffer.alloc(lengthNonceBytes),
-    {authTagLength: lengthTagBytes}
-  );
-
-  const sealed = Buffer.concat([
-    Buffer.from(noteSalt, 'hex'),
-    cipher.update(text),
-    cipher.final(),
-    cipher.getAuthTag(),
-  ]);
-
-  return {encoded: bufferAsHex(sealed)};
+  return sealToPreimage({
+    preimage,
+    salt,
+    data: utf8AsHex(note),
+    tag: supportNoteTag,
+  });
 };

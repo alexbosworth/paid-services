@@ -12,6 +12,7 @@ const {schema} = require('./../services');
     env: <Environment Variables Object>
     fetch: <Node Fetch Function>
     id: <Invoice Id Hex String>
+    [limits]: <Request Limits Object>
     lnd: <Authenticated LND API Object>
     network: <Network Name String>
     payer: <Responding Payer Authenticated LND API Object>
@@ -27,7 +28,7 @@ const {schema} = require('./../services');
     [service]: <Service Name String>
   }
 */
-module.exports = ({env, fetch, id, lnd, network, payer}, cbk) => {
+module.exports = ({env, fetch, id, limits, lnd, network, payer}, cbk) => {
   return new Promise((resolve, reject) => {
     return asyncAuto({
       // Check arguments
@@ -77,7 +78,16 @@ module.exports = ({env, fetch, id, lnd, network, payer}, cbk) => {
           return cbk(null, {});
         } 
 
-        return processRequest({env, fetch, id, lnd, network, payer}, cbk);
+        return processRequest({
+          env,
+          fetch,
+          id,
+          limits,
+          lnd,
+          network,
+          payer,
+        },
+        cbk);
       }],
 
       // Lookup the service name

@@ -166,8 +166,13 @@ module.exports = ({ids, lnd}) => {
       via: received.via,
     };
 
-    // Call the listener to tell it about the request
-    return listeners[request.type](req, {failure, success});
+    // Call the listener to tell it about the request, and report a listener
+    // that throws, so that a request cannot end the process
+    try {
+      return listeners[request.type](req, {failure, success});
+    } catch (err) {
+      return service.error([503, 'UnexpectedErrorInRequestListener', {err}]);
+    }
   });
 
   return {

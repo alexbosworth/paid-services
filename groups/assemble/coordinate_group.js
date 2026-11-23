@@ -18,12 +18,15 @@ const {serviceTypeGetGroupDetails} = require('./../../service_types');
 const {serviceTypeRegisterPendingOpen} = require('./../../service_types');
 const {serviceTypeRegisterSignedOpen} = require('./../../service_types');
 
+const committed = (n, count) => count === minGroupCount ? n / 2 : n;
 const findRecord = (records, type) => records.find(n => n.type === type);
+const fundsOf = utxos => sumOf(utxos.map(n => n.witness_utxo.tokens));
 const {isArray} = Array;
 const makeGroupId = () => randomBytes(16).toString('hex');
 const minGroupCount = 2;
 const now = () => new Date().toISOString();
 const staleDate = () => new Date(Date.now() - (1000 * 60 * 10)).toISOString();
+const sumOf = arr => arr.reduce((sum, n) => sum + n, Number());
 const typeGroupId = '1';
 const uniq = arr => Array.from(new Set(arr));
 
@@ -309,6 +312,11 @@ module.exports = ({capacity, count, identity, lnd, members, rate}) => {
 
     const proposal = decodePendingProposal({records: req.records});
 
+    // Exit early when the inputs of the proposal cannot fund its channel
+    if (fundsOf(proposal.utxos) <= committed(capacity, count)) {
+      return res.failure([400, 'ExpectedInputsToFundPendingGroupChannel']);
+    }
+
     // Register the proposal
     if (!group.proposed.find(n => n.id === req.from)) {
       group.emitter.emit('funding', {id: req.from});
@@ -333,17 +341,14 @@ module.exports = ({capacity, count, identity, lnd, members, rate}) => {
       return success(encodeUnsignedFunding({psbt: group.unsigned}));
     }
 
-    // Put together the assembled PSBT
+    // Put together the assembled PSBT, with a promise, as assembling throws
+    // when the proposals do not add up, like when inputs do not cover a fee
     return assembleUnsignedPsbt({
       capacity,
       rate,
       proposed: group.proposed,
-    },
-    (err, res) => {
-      if (!!err) {
-        return failure(err);
-      }
-
+    })
+    .then(res => {
       group.unsigned = res.psbt;
 
       if (group.proposed.length === count) {
@@ -353,6 +358,16 @@ module.exports = ({capacity, count, identity, lnd, members, rate}) => {
       const {records} = encodeUnsignedFunding({psbt: res.psbt});
 
       return success({records});
+    },
+    err => {
+      const failed = [503, 'FailedToAssembleFunding'];
+
+      // The coordinator is told why, as the group cannot be funded
+      if (!!group.emitter.listenerCount('error')) {
+        group.emitter.emit('error', [].concat(failed).concat({err}));
+      }
+
+      return failure(failed);
     });
   });
 

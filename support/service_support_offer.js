@@ -11,29 +11,30 @@ const {defaultMaxUnpaidInvoicesPerHour} = require('./constants');
 const {derivedKeyFamily} = require('./constants');
 const encodeMenuEntry = require('./encode_menu_entry');
 const {getRecordKey} = require('./../service_records');
-const invoiceForRequest = require('./invoice_for_request');
-const invoicePathsToFit = require('./invoice_paths_to_fit');
+const {invoiceForRequest} = require('./../offers');
+const {invoicePathsToFit} = require('./../offers');
 const isSupportOffer = require('./is_support_offer');
-const lengthWithoutRecord = require('./length_without_record');
+const {lengthWithoutRecord} = require('./../offers');
 const {maxInvoiceRequestBytes} = require('./constants');
 const {maxKeyIndex} = require('./constants');
 const {maxReplyHops} = require('./constants');
 const {maxSupportNoteBytes} = require('./constants');
+const {maxWaitingRequests} = require('./constants');
 const {menuResignMs} = require('./constants');
 const {menuSignatureMs} = require('./constants');
-const offerBitcoinNetwork = require('./offer_bitcoin_network');
+const {offerBitcoinNetwork} = require('./../offers');
 const offerForRequest = require('./offer_for_request');
 const payerOfferForRequest = require('./payer_offer_for_request');
 const {readRecordKeyIndex} = require('./../service_records');
 const relatedMenuLevels = require('./related_menu_levels');
 const relatedMenus = require('./related_menus');
-const replyInvoiceError = require('./reply_invoice_error');
-const requestKey = require('./request_key');
+const {replyInvoiceError} = require('./../offers');
+const {requestKey} = require('./../offers');
 const {requestsWindowMs} = require('./constants');
 const sealSupportNote = require('./seal_support_note');
 const {serviceNetworkMessages} = require('./../network');
-const sharedResult = require('./shared_result');
-const signInvoiceForRequest = require('./sign_invoice_for_request');
+const {sharedResult} = require('./../offers');
+const {signInvoiceForRequest} = require('./../offers');
 const signSupportMenus = require('./sign_support_menus');
 const {typeInvoice} = require('./constants');
 const {typeInvoiceError} = require('./constants');
@@ -41,7 +42,7 @@ const {typeInvoiceRequest} = require('./constants');
 const {typeInvoiceSupportNote} = require('./constants');
 const {typeMenuRequest} = require('./constants');
 const {typePayerOffer} = require('./constants');
-const unpaidInvoices = require('./unpaid_invoices');
+const {unpaidInvoices} = require('./../offers');
 const {unpaidWindowMs} = require('./constants');
 
 const asMs = date => new Date(date).getTime();
@@ -828,7 +829,7 @@ module.exports = args => {
     // Send back an error when the invoice does not fit in the reply
     const sendTooLarge = fit => {
       // Exit early when the invoice would fit without the payer offer
-      if (!!fit.is_payer_offer_too_large) {
+      if (!!fit.is_removable_too_large) {
         return sendError({
           erroneous_field: typePayerOffer,
           is_too_large: true,
@@ -979,6 +980,7 @@ module.exports = args => {
           records,
           request,
           paths: invoice.paths,
+          removable: typePayerOffer,
         });
 
         const withNote = fitFor(note);
@@ -1043,6 +1045,11 @@ module.exports = args => {
         reply_bytes: res.reply_bytes,
       });
     });
+
+    // Exit early when too many requests wait for the record to be checked
+    if (!isChecked && waiting.length >= maxWaitingRequests) {
+      return;
+    }
 
     // Exit early when the record is still being checked
     if (!isChecked) {

@@ -3,7 +3,7 @@ const {isPoint} = require('tiny-secp256k1');
 const {parseOffer} = require('invoices');
 
 const bip353NameAsHex = require('./bip353_name_as_hex');
-const callOrThrow = require('./call_or_throw');
+const {callOrThrow} = require('./../offers');
 const {numberAsTruncated} = require('./../service_records');
 const {typeEntryIssuerId} = require('./constants');
 const {typeEntryName} = require('./constants');

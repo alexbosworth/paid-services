@@ -13,7 +13,7 @@ const makeArgs = overrides => {
       PAID_SERVICES_INBOX_EMAIL_TO: 'to',
       PAID_SERVICES_INBOX_POSTMARK_API_KEY: 'key',
     },
-    fetch: () => new Promise(resolve => resolve()),
+    fetch: () => new Promise(resolve => resolve({status: 200})),
     message: 'message',
   };
 

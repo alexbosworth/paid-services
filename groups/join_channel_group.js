@@ -131,6 +131,7 @@ module.exports = ({capacity, coordinator, count, id, lnd, rate}, cbk) => {
         capacity,
         coordinator,
         lnd,
+        rate,
         change: propose.change,
         funding: propose.funding,
         group: id,
@@ -180,6 +181,7 @@ module.exports = ({capacity, coordinator, count, id, lnd, rate}, cbk) => {
           from: partners.inbound,
           id: transaction.id,
           to: partners.outbound,
+          transaction: transaction.raw,
         },
         cbk);
       },

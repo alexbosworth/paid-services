@@ -360,6 +360,12 @@ module.exports = (args, cbk) => {
           break;
 
         case actionRestartRequest:
+          try {
+            decodeOffToOnRestart({restart: askForRestart});
+          } catch (err) {
+            return cbk([400, 'ExpectedValidRestartCodeToRestartSwap']);
+          }
+
           const restart = decodeOffToOnRestart({restart: askForRestart});
 
           return requestSwapOut({

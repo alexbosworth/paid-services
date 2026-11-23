@@ -3,6 +3,7 @@ const {deepStrictEqual, throws} = require('node:assert/strict');
 const {test} = require('node:test');
 
 const {createSignedInvoiceRequest} = require('invoices');
+const {decodeTlvStream} = require('bolt01');
 const {isPoint} = require('tiny-secp256k1');
 const {parseInvoiceRequest} = require('invoices');
 const {pointFromScalar} = require('tiny-secp256k1');
@@ -64,6 +65,20 @@ const make = args => {
       payer_note: request.payer_note,
     },
   };
+};
+
+// Make a request with more records, sign it, and read back its added records
+const withRecords = args => {
+  const signed = sign(method(args));
+
+  // The signature has to be valid for the request to be read
+  parseInvoiceRequest({encoded: signed.encoded});
+
+  const {records} = decodeTlvStream({encoded: signed.encoded});
+
+  return records
+    .filter(n => BigInt(n.type) >= BigInt(2e9))
+    .map(({type, value}) => ({type, value}));
 };
 
 // Make a request for an offer without paths and look at the path to send over
@@ -206,6 +221,29 @@ const tests = [
   },
   {
     args: {
+      converted_mtokens: '2000',
+      mtokens: '1000',
+      network: 'regtest',
+      offer: currency,
+      payer_id: payerId,
+    },
+    description: 'A currency offer is paid at least its converted amount',
+    error: 'ExpectedAtLeastOfferAmountToPayOffer',
+    method: make,
+  },
+  {
+    args: {
+      converted_mtokens: '0',
+      network: 'regtest',
+      offer: currency,
+      payer_id: payerId,
+    },
+    description: 'A converted amount is positive',
+    error: 'ExpectedPositiveConvertedMillitokensToPayOffer',
+    method: make,
+  },
+  {
+    args: {
       mtokens: '0',
       network: 'regtest',
       offer: amountless,
@@ -308,6 +346,75 @@ const tests = [
     },
     description: 'A payer id is a point on the curve',
     error: 'ExpectedPayerIdPublicKeyToPayOffer',
+    method: make,
+  },
+  {
+    args: {
+      mtokens: '1000',
+      network: 'regtest',
+      offer: amountless,
+      payer_id: asKey(4),
+      records: [
+        {type: '2000805811', value: '01'},
+        {type: '2000805809', value: ''},
+      ],
+    },
+    description: 'A request can have more records, which its signature signs',
+    expected: [
+      {type: '2000805809', value: ''},
+      {type: '2000805811', value: '01'},
+    ],
+    method: withRecords,
+  },
+  {
+    args: {
+      mtokens: '1000',
+      network: 'regtest',
+      offer: amountless,
+      payer_id: asKey(4),
+      records: {type: '2000805809', value: ''},
+    },
+    description: 'More records are given as an array',
+    error: 'ExpectedArrayOfRecordsToPayOffer',
+    method: make,
+  },
+  {
+    args: {
+      mtokens: '1000',
+      network: 'regtest',
+      offer: amountless,
+      payer_id: asKey(4),
+      records: [{type: '2000805809', value: 'z'}],
+    },
+    description: 'A record has a type and a hex value',
+    error: 'ExpectedRecordsOfTypesAndHexValuesToPayOffer',
+    method: make,
+  },
+  {
+    args: {
+      mtokens: '1000',
+      network: 'regtest',
+      offer: amountless,
+      payer_id: asKey(4),
+      records: [{type: '1000805805', value: ''}],
+    },
+    description: 'A record is in the experimental range of requests',
+    error: 'ExpectedExperimentalRecordTypesToPayOffer',
+    method: make,
+  },
+  {
+    args: {
+      mtokens: '1000',
+      network: 'regtest',
+      offer: amountless,
+      payer_id: asKey(4),
+      records: [
+        {type: '2000805809', value: ''},
+        {type: '2000805809', value: '00'},
+      ],
+    },
+    description: 'A record type is in a request once',
+    error: 'UnexpectedRepeatedRecordTypeInInvoiceRequest',
     method: make,
   },
 ];

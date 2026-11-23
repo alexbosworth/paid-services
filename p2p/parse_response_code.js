@@ -5,7 +5,7 @@ const defaultRecord = {value: ''};
 const findCodeRecord = records => records.find(n => n.type === '0');
 const findMessageRecord = records => records.find(n => n.type === '1');
 const hexAsUtf8 = hex => Buffer.from(hex, 'hex').toString('utf8');
-const isFailure = n => n > BigInt(400);
+const isFailure = n => n >= BigInt(400);
 const isTooBig = n => n > BigInt(Number.MAX_SAFE_INTEGER);
 const isTooSmall = n => n < BigInt(100);
 

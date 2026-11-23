@@ -10,9 +10,12 @@ const messagesForRequest = require('./../../client/messages_for_request');
 const method = require('./../../server/paid_service_event');
 
 const encode = records => encodeTlvStream({records: [records]}).encoded;
+const asPaid = htlc => ({...htlc, amt_msat: '10000'});
 const id1 = '00'.repeat(32);
 const id2 = '01'.repeat(32);
 const {keys} = Object;
+const makePaid = n => paid(makeInvoice(n));
+const paid = n => ({...n, amt_paid_msat: '10000', htlcs: n.htlcs.map(asPaid)});
 const request = 'lnbc10n1y250dfzpp5qqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqypqhp58yjmdan79s6qqdhdzgynm4zwqd5d7xmw5fk98klysy043l2ahrqsjqjp7xkfkr6u6fkcy6nh6x4mez3ge7d4lrj8u8gf0kn74jsdfg3sglhzv4ky5ax3xflrhhmts3t7knrxxrw8hg8k3z39f4jwu5lmywcpzkwrsl';
 const requestNode = '03e7156ae33b0a208d0744199163177e909e80176e55d97a2f221ede0f934dd9ad';
 
@@ -24,7 +27,7 @@ const makeArgs = overrides => {
 
   const lnd = makeLnd({
     getInvoice: ({}, cbk) => {
-      return cbk(null, makeInvoice({
+      return cbk(null, makePaid({
         is_confirmed: true,
         is_push: true,
         payments: [{messages, is_confirmed: true}],
@@ -44,7 +47,7 @@ const makeArgs = overrides => {
   const args = {
     lnd,
     env: {},
-    fetch: () => new Promise(resolve => resolve()),
+    fetch: () => new Promise(resolve => resolve({status: 200})),
     id: id1,
     network: 'btc',
     payer: lnd,
@@ -99,7 +102,7 @@ const tests = [
     args: () => makeArgs({
       lnd: makeLnd({
         getInvoice: ({}, cbk) => {
-          return cbk(null, makeInvoice({
+          return cbk(null, makePaid({
             is_confirmed: true,
             is_push: true,
             payments: [],
@@ -122,13 +125,13 @@ const tests = [
         getInvoice: ({id}, cbk) => {
           switch (id) {
           case id1:
-            return cbk(null, makeInvoice({
+            return cbk(null, makePaid({
               description_hash: id2,
               is_confirmed: true,
             }));
 
           case id2:
-            return cbk(null, makeInvoice({
+            return cbk(null, makePaid({
               is_confirmed: true,
               is_push: true,
               payments: [{
@@ -161,7 +164,7 @@ const tests = [
     args: () => makeArgs({
       lnd: makeLnd({
         getInvoice: ({}, cbk) => {
-          return cbk(null, makeInvoice({
+          return cbk(null, makePaid({
             is_confirmed: true,
             is_push: true,
             payments: [{

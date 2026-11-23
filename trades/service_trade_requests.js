@@ -2,6 +2,7 @@ const EventEmitter = require('events');
 const {randomBytes} = require('crypto');
 
 const {acceptsChannelOpen} = require('ln-sync');
+const {cancelHodlInvoice} = require('ln-service');
 const {getInvoice} = require('ln-service');
 const {subscribeToInvoice} = require('ln-service');
 
@@ -111,9 +112,23 @@ module.exports = args => {
     throw new Error('ExpectedRequestFunctionToServiceTradeRequests');
   }
 
+  const asking = new Set();
   const emitter = new EventEmitter();
   const holds = [];
   const service = servicePeerRequests({lnd: args.lnd});
+  let isClosed = false;
+
+  // Stop keeping a hold invoice for a peer
+  const forget = hold => {
+    hold.sub.removeAllListeners();
+
+    // Exit early when the hold is already forgotten
+    if (!holds.includes(hold)) {
+      return;
+    }
+
+    return holds.splice(holds.indexOf(hold), 1);
+  };
 
   // Stop the service when there are no more listeners
   emitter.on('removeListener', () => {
@@ -131,6 +146,8 @@ module.exports = args => {
     if (!invoice.is_canceled) {
       return;
     }
+
+    isClosed = true;
 
     holds.forEach(n => n.sub.removeAllListeners());
 
@@ -224,6 +241,86 @@ module.exports = args => {
       });
     }
 
+    // Answer with a trade, when a channel that is sold can still be opened
+    const answer = hold => {
+      // Exit early when the trade is not a channel sale
+      if (!args.channel) {
+        return success({records: [hold.record]});
+      }
+
+      // One check at a time is made for a peer
+      asking.add(req.from);
+
+      return acceptsChannelOpen({
+        capacity: args.channel,
+        lnd: args.lnd,
+        partner_public_key: req.from,
+      },
+      err => {
+        asking.delete(req.from);
+
+        // Exit early when the trade sold or ended during the check
+        if (isClosed) {
+          return failure([503, 'TradeIsNoLongerOpen']);
+        }
+
+        // Exit early when the invoice was canceled during the check
+        if (!err && !holds.includes(hold)) {
+          return failure([503, 'TradeIsNoLongerOpen']);
+        }
+
+        // Exit early when the peer paid during the check: the check that is
+        // made of its payment decides what happens to the invoice
+        if (hold.is_paid) {
+          return failure([503, 'TradeRequestInProgress']);
+        }
+
+        // Exit early when the channel can be opened
+        if (!err) {
+          return success({records: [hold.record]});
+        }
+
+        emitter.emit('failure', [503, 'FailedOpenAttempt', {err}]);
+
+        // The peer is not left with an invoice for a channel it cannot get
+        cancelHodlInvoice({id: hold.id, lnd: args.lnd}, err => {
+          // Exit early when the invoice is still open: it is kept, so that
+          // it is canceled when the trade is sold
+          if (!!err) {
+            return;
+          }
+
+          return forget(hold);
+        });
+
+        return failure([503, 'CannotOpenChannel']);
+      });
+    };
+
+    // Exit early when the trade sold or ended
+    if (isClosed) {
+      return failure([503, 'TradeIsNoLongerOpen']);
+    }
+
+    // Exit early when a trade is being made or checked for the peer
+    if (asking.has(req.from)) {
+      return failure([503, 'TradeRequestInProgress']);
+    }
+
+    const held = holds.find(n => n.from === req.from);
+
+    // Exit early when the peer paid and its payment is being checked
+    if (!!held && held.is_paid) {
+      return failure([503, 'TradeRequestInProgress']);
+    }
+
+    // Exit early when the peer has a trade to pay, which it is sent again
+    if (!!held) {
+      return answer(held);
+    }
+
+    asking.add(req.from);
+
     // Make a finalized trade secret for the peer
     emitter.emit('trade', ({to: req.from}));
 
@@ -242,10 +339,20 @@ module.exports = args => {
       tokens: args.tokens,
     },
     (err, res) => {
+      asking.delete(req.from);
+
       if (!!err) {
         emitter.emit('failure', err);
 
         return failure([503, 'FailedToFinalizeTrade']);
+      }
+
+      // Exit early when the trade was sold or canceled in the meantime, so
+      // the invoice that was made for the peer is not left open
+      if (isClosed) {
+        cancelHodlInvoice({id: res.id, lnd: args.lnd}, () => {});
+
+        return failure([503, 'TradeIsNoLongerOpen']);
       }
 
       // Create a record for the encoded trade
@@ -254,67 +361,107 @@ module.exports = args => {
       // Add hold invoice to set of held invoices, only one should settle
       const sub = subscribeToInvoice({id: res.id, lnd: args.lnd});
 
+      const hold = {record, sub, from: req.from, id: res.id};
+
       // Add sub to list of holds
-      holds.push({sub, id: res.id});
+      holds.push(hold);
 
       // Wait for the invoice to be paid
       sub.on('invoice_updated', updated => {
+        // Exit early when the invoice is over, and the peer can ask again
+        if (updated.is_canceled) {
+          return forget(hold);
+        }
+
         // Exit early when the payment is not held yet
         if (!updated.is_held) {
           return;
         }
 
-        // Do not accept any more bids
-        service.stop({});
+        // Exit early when the payment is already being checked
+        if (hold.is_paid) {
+          return;
+        }
 
-        // Stop listening to invoice events
-        holds.forEach(hold => hold.sub.removeAllListeners());
+        hold.is_paid = true;
 
-        // Settle the held invoice with the preimage
-        return acceptTrade({
-          cancel: holds.filter(n => n.id !== updated.id).map(n => n.id),
-          channel: args.channel,
-          from: req.from,
-          id: args.id,
-          lnd: args.lnd,
-          secret: res.secret,
-        },
-        (err, res) => {
-          if (!!err) {
-            return emitter.emit('failure', err);
-          }
+        // Sell the trade to the peer
+        const sell = () => {
+          isClosed = true;
 
-          emitter.emit('settled', {to: req.from});
+          // Do not accept any more bids
+          service.stop({});
 
-          if (!!res.opening_channel) {
-            emitter.emit('opening_channel', res.opening_channel);
-          }
+          // Stop listening to invoice events
+          holds.forEach(hold => hold.sub.removeAllListeners());
 
-          return emitter.emit('end', {});
-        });
-      });
+          // Settle the held invoice with the preimage
+          return acceptTrade({
+            cancel: holds.filter(n => n.id !== hold.id).map(n => n.id),
+            channel: args.channel,
+            from: req.from,
+            id: args.id,
+            lnd: args.lnd,
+            secret: res.secret,
+          },
+          (err, res) => {
+            if (!!err) {
+              return emitter.emit('failure', err);
+            }
 
-      // Exit early on channel sale, make sure a channel can be opened first
-      if (!!args.channel) {
+            emitter.emit('settled', {to: req.from});
+
+            if (!!res.opening_channel) {
+              emitter.emit('opening_channel', res.opening_channel);
+            }
+
+            return emitter.emit('end', {});
+          });
+        };
+
+        // Exit early when there is no channel to open for the peer
+        if (!args.channel) {
+          return sell();
+        }
+
+        // The trade stays open for others while the channel open is checked
         return acceptsChannelOpen({
           capacity: args.channel,
           lnd: args.lnd,
           partner_public_key: req.from,
         },
         err => {
-          if (!!err) {
-            emitter.emit('failure', [503, 'FailedOpenAttempt', {err}]);
-
-            return failure([503, 'CannotOpenChannel']);
+          // Exit early when the trade ended in the meantime: pay back the peer
+          if (isClosed) {
+            return cancelHodlInvoice({id: hold.id, lnd: args.lnd}, () => {});
           }
 
-          // Return details about the trade
-          return success({records: [record]});
-        });
-      }
+          // Exit early when the invoice was canceled during the check
+          if (!holds.includes(hold)) {
+            return;
+          }
 
-      // Return details about the trade
-      return success({records: [record]});
+          // Exit early when the channel can be opened
+          if (!err) {
+            return sell();
+          }
+
+          emitter.emit('failure', [503, 'FailedOpenAttempt', {err}]);
+
+          // Pay back the peer, and the trade stays open for the others
+          return cancelHodlInvoice({id: hold.id, lnd: args.lnd}, err => {
+            // Exit early when still held: a sale cancels this invoice
+            if (!!err) {
+              return;
+            }
+
+            return forget(hold);
+          });
+        });
+      });
+
+      // Return details about the trade, when a channel sale can be opened
+      return answer(hold);
     });
   });
 

@@ -65,6 +65,12 @@ const tests = [
     error: [503, 'UnexpectedTwilioSmsStatus', {code: 500}],
   },
   {
+    args: makeArgs({
+      fetch: () => new Promise(resolve => resolve({status: 201})),
+    }),
+    description: 'An SMS that is created is sent',
+  },
+  {
     args: makeArgs({}),
     description: 'An SMS is sent',
   },

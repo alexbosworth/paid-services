@@ -55,7 +55,7 @@ const makeArgs = overrides => {
       type: '0', value: Buffer.from('message').toString('hex'),
     }]),
     env: makeEnv({}),
-    fetch: () => new Promise(resolve => resolve()),
+    fetch: () => new Promise(resolve => resolve({status: 200})),
     id,
     lnd: makeLnd({secret: secret.toString('hex')}),
   };
@@ -75,6 +75,14 @@ const tests = [
     args: makeArgs({arguments: 'arguments'}),
     description: 'Valid arguments are expected',
     error: [400, 'ExpectedTlvStreamArgumentsForInboxService'],
+  },
+  {
+    args: makeArgs({
+      arguments: encode([{type: '0', value: '41'.repeat(281)}]),
+      env: makeEnv({PAID_SERVICES_INBOX_PRICE: '1'}),
+    }),
+    description: 'A paywall is not raised for a message that is too long',
+    error: [400, 'ExpectedShorterMessageToSendToInbox'],
   },
   {
     args: makeArgs({env: undefined}),

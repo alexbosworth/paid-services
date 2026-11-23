@@ -2,7 +2,7 @@ const {isPoint} = require('tiny-secp256k1');
 const {parseOffer} = require('invoices');
 
 const {decodeRecords} = require('./../service_records');
-const hasUnknownEvenRecord = require('./has_unknown_even_record');
+const {hasUnknownEvenRecord} = require('./../offers');
 const hexAsBip353Name = require('./hex_as_bip353_name');
 const {knownEntryTypes} = require('./known_record_types');
 const {truncatedAsNumber} = require('./../service_records');

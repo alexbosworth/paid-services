@@ -3,7 +3,7 @@ const {encodeTlvStream} = require('bolt01');
 const {parseOffer} = require('invoices');
 
 const isSupportOffer = require('./is_support_offer');
-const offerBitcoinNetwork = require('./offer_bitcoin_network');
+const {offerBitcoinNetwork} = require('./../offers');
 const offerSuggestedAmounts = require('./offer_suggested_amounts');
 const offerWithPaths = require('./offer_with_paths');
 const {readServiceLabel} = require('./../service_records');

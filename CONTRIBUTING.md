@@ -86,9 +86,13 @@
 ## Modules
 
 - `network/` holds onion message and blinded path plumbing, `offers/` the
-    generic BOLT 12 payer, and `support/` the support protocol.
-- `support/` may require `offers/` and `network/`, and `offers/` may require
-    `network/`, never the other way.
+    generic BOLT 12 payer and the invoice request handling that any recipient
+    needs, `support/` the support protocol, and `trades/` the trade secret
+    protocol, alongside the anchored trades.
+- `support/` and `trades/` may require `offers/`, `network/`, and
+    `service_records/`, and `offers/` may require `network/` and
+    `service_records/`, never the other way. `support/` and `trades/` never
+    require each other.
 - Generic helpers live in the lowest layer that needs them.
 
 ## Docs

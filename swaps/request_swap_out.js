@@ -27,6 +27,7 @@ const requestLoopOut = require('./request_loop_out');
 const {servicePeerRequests} = require('./../p2p');
 const serviceTypes = require('./../service_types');
 
+const asSafeTokens = n => Number((BigInt(n) + BigInt(999)) / BigInt(1e3));
 const bufferAsHex = buffer => buffer.toString('hex');
 const defaultFeeRate = 5000;
 const defaultMaxAmount = 21e14;
@@ -47,6 +48,7 @@ const pushSwapRequestMaxFee = 10;
 const pushSwapRequestTokens = 10;
 const rateDenominator = 1e6;
 const rateForFee = (tokens, fee) => fee * 1e6 / tokens;
+const safeTokensOf = request => parsePaymentRequest({request}).safe_tokens;
 const sha256 = preimage => createHash('sha256').update(preimage).digest();
 const tokensAsBigUnit = tokens => (tokens / 1e8).toFixed(8);
 const typeKeySendPreimage = '5482373484';
@@ -411,9 +413,15 @@ module.exports = (args, cbk) => {
 
           const totalCost = tokensAsBigUnit(details.deposit_tokens + fee);
 
+          // The amounts that are shown are the most that will be paid
+          const maxDeposit = safeTokensOf(details.deposit_request);
+          const maxFunding = safeTokensOf(details.fund_request);
+
           return cbk(null, {
             fee,
             deposit: details.deposit_tokens,
+            max_deposit: maxDeposit,
+            max_swap_fee: maxDeposit + maxFunding - askForTokens,
             pricing: `Service fee ${totalCost}, no-show penalty ${noShow}`,
             rate: rateForFee(askForTokens, fee),
             timeout: details.timeout,
@@ -437,10 +445,16 @@ module.exports = (args, cbk) => {
 
         const feeInfo = `total fee is ${totalFee}, est PPM ${ppmTotal}`
 
+        // The amounts that are shown are the most that will be paid
+        const maxDeposit = asSafeTokens(response.deposit_mtokens);
+        const maxFunding = safeTokensOf(response.request);
+
         return cbk(null, {
           deposit,
           fee: tokens - askForTokens,
           incoming_peer: response.incoming_peer,
+          max_deposit: maxDeposit,
+          max_swap_fee: maxDeposit + maxFunding - askForTokens,
           pricing: `Execution cost ${serviceFee}, ${feeInfo}`,
           rate: rateForFee(askForTokens, deposit + (tokens - askForTokens)),
           timeout: response.timeout,
@@ -497,7 +511,16 @@ module.exports = (args, cbk) => {
         'getResponse',
         'makeRequest',
         'okSwap',
-        ({askForRate, askForTokens, getResponse, makeRequest, okSwap}, cbk) =>
+        'response',
+        ({
+          askForRate,
+          askForTokens,
+          getResponse,
+          makeRequest,
+          okSwap,
+          response,
+        },
+        cbk) =>
       {
         if (!okSwap) {
           return cbk([400, 'SwapCanceled']);
@@ -514,8 +537,10 @@ module.exports = (args, cbk) => {
           is_loop_service: args.is_loop_service,
           is_uncooperative: args.is_uncooperative,
           lnd: args.lnd,
+          max_deposit: response.max_deposit,
           max_fee_deposit: defaultMaxFeeForDeposit,
           max_fee_funding: floor(askForTokens * askForRate / rateDenominator),
+          max_swap_fee: response.max_swap_fee,
           min_confirmations: args.min_confirmations,
           recovery: makeRequest.recovery,
           request: args.request,

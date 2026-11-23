@@ -1,5 +1,6 @@
 const addServiceLabel = require('./add_service_label');
 const decodeRecords = require('./decode_records');
+const decodeSafeNumber = require('./decode_safe_number');
 const decodeServiceLabel = require('./decode_service_label');
 const decodeServiceRecord = require('./decode_service_record');
 const encodeServiceLabel = require('./encode_service_label');
@@ -19,6 +20,7 @@ const withoutRecord = require('./without_record');
 module.exports = {
   addServiceLabel,
   decodeRecords,
+  decodeSafeNumber,
   decodeServiceLabel,
   decodeServiceRecord,
   encodeServiceLabel,

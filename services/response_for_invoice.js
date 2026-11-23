@@ -10,9 +10,11 @@ const asString = value => Buffer.from(value, 'hex').toString('utf8');
 const byteLength = hex => hex.length / 2;
 const findAmount = records => records.find(n => n.type === '1');
 const findDescription = records => records.find(n => n.type === '3');
+const isReserved = n => reservedPrefixes.some(prefix => n.startsWith(prefix));
 const isWholeNumber = n => /^\d+$/.test(n);
 const maxAmountByteLength = 20;
 const maxDescriptionByteLength = 100;
+const reservedPrefixes = ['anchor-trade-secret:', 'trade-secret:'];
 
 /** Derive an invoice response. The invoice service creates an invoice
 
@@ -93,6 +95,11 @@ module.exports = ({arguments, env, lnd, to}, cbk) => {
 
         if (!!desc && byteLength(desc.value) > maxDescriptionByteLength) {
           return cbk([400, 'ExpectedShorterDescriptionForNewInvoice']);
+        }
+
+        // A description cannot mark an invoice as one that holds a trade
+        if (!!desc && isReserved(asString(desc.value))) {
+          return cbk([400, 'UnexpectedReservedDescriptionForNewInvoice']);
         }
 
         return cbk(null, {

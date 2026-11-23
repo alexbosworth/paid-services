@@ -2,7 +2,7 @@ const {decodeTlvStream} = require('bolt01');
 const {encodeTlvStream} = require('bolt01');
 const {parseOffer} = require('invoices');
 
-const callOrThrow = require('./call_or_throw');
+const {callOrThrow} = require('./../offers');
 
 const byType = (a, b) => BigInt(a.type) < BigInt(b.type) ? -1 : 1;
 

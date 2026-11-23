@@ -1,6 +1,6 @@
-const {acceptsChannelOpen} = require('ln-sync');
 const asyncAuto = require('async/auto');
 const asyncEach = require('async/each');
+const asyncRetry = require('async/retry');
 const {cancelHodlInvoice} = require('ln-service');
 const {getChainFeeRate} = require('ln-service');
 const {getInvoice} = require('ln-service');
@@ -8,8 +8,10 @@ const {openChannel} = require('ln-service');
 const {returnResult} = require('asyncjs-util');
 const {settleHodlInvoice} = require('ln-service');
 
+const interval = 250;
 const {isArray} = Array;
 const slowConf = 144;
+const times = 3;
 
 /** Accept an open ended trade
 
@@ -78,29 +80,27 @@ module.exports = ({cancel, channel, from, id, lnd, secret}, cbk) => {
           return cbk([404, 'OpenTradeNotFound']);
         }
 
-        return asyncEach([].concat(cancel).concat(id), (alternative, cbk) => {
-          return cancelHodlInvoice({lnd, id: alternative}, cbk);
+        return asyncEach(cancel, (alternative, cbk) => {
+          // A cancel that fails is tried again
+          return asyncRetry({interval, times}, cbk => {
+            return cancelHodlInvoice({lnd, id: alternative}, cbk);
+          },
+          cbk);
         },
         cbk);
       }],
 
-      // Check opening for channel trades
-      acceptsOpen: ['cancel', ({}, cbk) => {
-        // Exit early when not opening a channel
-        if (!channel) {
-          return cbk();
-        }
-
-        return acceptsChannelOpen({
-          lnd,
-          capacity: channel,
-          partner_public_key: from,
+      // Cancel the anchor only when no alternative invoice is left open
+      cancelAnchor: ['cancel', ({}, cbk) => {
+        return asyncRetry({interval, times}, cbk => {
+          return cancelHodlInvoice({id, lnd}, cbk);
         },
         cbk);
       }],
 
-      // Settle the held invoice with the preimage
-      settle: ['acceptsOpen', 'cancel', 'getFeeRate', ({}, cbk) => {
+      // Settle the held invoice with the preimage: the service has checked
+      // that a channel can be opened, before the alternatives were canceled
+      settle: ['cancelAnchor', 'getFeeRate', ({}, cbk) => {
         return settleHodlInvoice({lnd, secret}, cbk);
       }],
 

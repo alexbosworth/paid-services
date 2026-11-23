@@ -14,6 +14,7 @@ const findLowKeyChannelRecord = records => records.find(n => n.type === '0');
 const findTorV3Record = records => records.find(n => n.type === '5');
 const ipV4HexLength = 12;
 const ipV6HexLength = 36;
+const isList = (record, size) => !(record.value.length % size);
 const isPublicKey = n => !!n && /^0[2-3][0-9A-F]{64}$/i.test(n);
 const torV3HexLength = 74;
 
@@ -75,7 +76,7 @@ module.exports = ({encoded}) => {
 
   const ipV4SocketsRecord = findIpV4Record(records);
 
-  if (!!ipV4SocketsRecord && !!(ipV4SocketsRecord % ipV4HexLength)) {
+  if (!!ipV4SocketsRecord && !isList(ipV4SocketsRecord, ipV4HexLength)) {
     throw new Error('ExpectedListOfIpV4SocketsToMapRecordToNode');
   }
 
@@ -85,7 +86,7 @@ module.exports = ({encoded}) => {
 
   const ipV6SocketsRecord = findIpV6Record(records);
 
-  if (!!ipV6SocketsRecord && !!(ipV6SocketsRecord % ipV6HexLength)) {
+  if (!!ipV6SocketsRecord && !isList(ipV6SocketsRecord, ipV6HexLength)) {
     throw new Error('ExpectedListOfIpV6SocketsToMapRecordToNode');
   }
 
@@ -95,7 +96,7 @@ module.exports = ({encoded}) => {
 
   const torV3SocketsRecord = findTorV3Record(records);
 
-  if (!!torV3SocketsRecord && !!(torV3SocketsRecord % torV3HexLength)) {
+  if (!!torV3SocketsRecord && !isList(torV3SocketsRecord, torV3HexLength)) {
     throw new Error('ExpectedListOfTorV3SocketsToMapRecordToNode');
   }
 

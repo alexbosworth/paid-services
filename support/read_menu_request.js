@@ -1,4 +1,4 @@
-const tlvStreamRecords = require('./tlv_stream_records');
+const {tlvStreamRecords} = require('./../offers');
 const {truncatedAsNumber} = require('./../service_records');
 const {typeMenuRequestPage} = require('./constants');
 

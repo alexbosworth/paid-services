@@ -76,6 +76,17 @@ const refused = (encoded, cbk) => {
   return cbk(null, {reply: {value, type: '68'}});
 };
 
+// The recipient replies with an invoice for an amount that it chose
+const pricedAt = mtokens => (encoded, cbk) => {
+  const {encoded: value} = makeInvoice({
+    encoded,
+    mtokens,
+    paths: [paymentPath],
+  });
+
+  return cbk(null, {reply: {value, type: '66'}});
+};
+
 // There is no reply
 const unreplied = (encoded, cbk) => cbk(ended);
 
@@ -309,6 +320,76 @@ const tests = [
     description: 'An offer with an amount in a currency has no key derived',
     error: [400, 'UnsupportedCurrencyAmountInOfferToPay'],
     requested: [],
+  },
+  {
+    args: {
+      convert_fiat: ({amount, currency}, cbk) => {
+        return cbk(null, {mtokens: String(amount * 10)});
+      },
+      lnd: makeTestLnd([pricedAt('1020'), invoice]),
+      offer: makeOffer({amount: '100', currency: 'USD'}),
+    },
+    derived: [1],
+    description: 'The recipient prices an offer in a currency within 2%',
+    expected: {
+      mtokens: '1020',
+      description: 'thing',
+      features: [],
+      is_payer_key: true,
+      is_signed_by_payer: true,
+      names: [],
+      paths: [paymentPath],
+      payer_key_index: 1,
+      requested: [1],
+    },
+  },
+  {
+    args: {
+      convert_fiat: ({amount}, cbk) => cbk(null, {mtokens: `${amount}0`}),
+      lnd: makeTestLnd([pricedAt('1021'), pricedAt('1021')]),
+      offer: makeOffer({amount: '100', currency: 'USD'}),
+    },
+    description: 'An offer in a currency is not priced over 2% more',
+    error: [503, 'ExpectedInvoiceAmountWithinConvertedPriceForOffer'],
+  },
+  {
+    args: {
+      mtokens,
+      convert_fiat: ({}, cbk) => cbk(null, {mtokens: '5000'}),
+      lnd: makeTestLnd([invoice, invoice]),
+      offer: makeOffer({amount: '100', currency: 'USD'}),
+    },
+    derived: [],
+    description: 'A currency offer is paid at least its converted amount',
+    error: [400, 'ExpectedAtLeastOfferAmountToPayOffer'],
+    requested: [],
+  },
+  {
+    args: {
+      convert_fiat: ({}, cbk) => cbk('err'),
+      lnd: makeTestLnd([invoice, invoice]),
+      offer: makeOffer({amount: '100', currency: 'USD'}),
+    },
+    derived: [],
+    description: 'A conversion that fails has no payer key derived',
+    error: [503, 'FailedToConvertFiatAmountToPayOffer', {err: 'err'}],
+    requested: [],
+  },
+  {
+    args: {
+      convert_fiat: ({}, cbk) => cbk(null, {mtokens: '0'}),
+      lnd: makeTestLnd([invoice, invoice]),
+      offer: makeOffer({amount: '100', currency: 'USD'}),
+    },
+    derived: [],
+    description: 'A conversion has to give a positive millitokens amount',
+    error: [503, 'ExpectedConvertedMillitokensToPayOffer'],
+    requested: [],
+  },
+  {
+    args: {convert_fiat: 'convert', lnd: {}, offer: 'lno1'},
+    description: 'A conversion is a function',
+    error: [400, 'ExpectedConvertFiatFunctionToGetOfferInvoice'],
   },
   {
     args: {

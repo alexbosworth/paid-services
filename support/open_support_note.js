@@ -1,16 +1,15 @@
-const {createDecipheriv} = require('node:crypto');
-
-const callOrThrow = require('./call_or_throw');
+const {callOrThrow} = require('./../offers');
 const {maxSupportNoteBytes} = require('./constants');
-const supportNoteKey = require('./support_note_key');
-const {supportNoteSaltBytes} = require('./constants');
+const {openPreimageSeal} = require('./../offers');
+const {preimageSealSaltBytes} = require('./../offers');
+const {supportNoteTag} = require('./constants');
 
-const algorithm = 'chacha20-poly1305';
-const bufferAsHex = buffer => Buffer.from(buffer).toString('hex');
 const decoding = {fatal: true, ignoreBOM: true};
+const hexAsBuffer = hex => Buffer.from(hex, 'hex');
 const isHex = n => typeof n === 'string' && /^([0-9a-f]{2})*$/i.test(n);
-const lengthNonceBytes = 12;
 const lengthTagBytes = 16;
+const maxBytes = preimageSealSaltBytes + maxSupportNoteBytes + lengthTagBytes;
+const minBytes = preimageSealSaltBytes + lengthTagBytes;
 
 /** Open a support note with the payment preimage of its invoice
 
@@ -37,44 +36,25 @@ module.exports = ({encoded, preimage}) => {
     throw new Error('ExpectedSealedSupportNoteToOpen');
   }
 
-  const sealed = Buffer.from(encoded, 'hex');
+  const sealed = hexAsBuffer(encoded);
 
-  if (sealed.length <= supportNoteSaltBytes + lengthTagBytes) {
+  if (sealed.length <= minBytes) {
     throw new Error('ExpectedLongerSealedSupportNote');
   }
-
-  const maxBytes = supportNoteSaltBytes + maxSupportNoteBytes + lengthTagBytes;
 
   if (sealed.length > maxBytes) {
     throw new Error('ExpectedShorterSealedSupportNote');
   }
 
-  const salt = bufferAsHex(sealed.subarray(0, supportNoteSaltBytes));
-  const tagStart = sealed.length - lengthTagBytes;
-
-  const {key} = supportNoteKey({preimage, salt});
-
-  const decipher = createDecipheriv(
-    algorithm,
-    Buffer.from(key, 'hex'),
-    Buffer.alloc(lengthNonceBytes),
-    {authTagLength: lengthTagBytes}
-  );
-
-  decipher.setAuthTag(sealed.subarray(tagStart));
-
-  const text = callOrThrow({
+  const {data} = callOrThrow({
     error: 'ExpectedSupportNoteSealedToPaymentPreimage',
-    method: () => Buffer.concat([
-      decipher.update(sealed.subarray(supportNoteSaltBytes, tagStart)),
-      decipher.final(),
-    ]),
+    method: () => openPreimageSeal({encoded, preimage, tag: supportNoteTag}),
   });
 
   // A leading byte order mark is part of the note, so it is kept
   const note = callOrThrow({
     error: 'ExpectedUtf8TextInSupportNote',
-    method: () => new TextDecoder('utf-8', decoding).decode(text),
+    method: () => new TextDecoder('utf-8', decoding).decode(hexAsBuffer(data)),
   });
 
   return {note};

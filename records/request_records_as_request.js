@@ -1,6 +1,7 @@
 const {byteDecodeRequest} = require('invoices');
 const {decodeBigSize} = require('bolt01');
 const {decodeTlvStream} = require('bolt01');
+const {parsePaymentRequest} = require('invoices');
 
 const asNumber = encoded => Number(decodeBigSize({encoded}).decoded);
 const findAmt = records => records.find(n => n.type === '2') || {value: '00'};
@@ -86,6 +87,13 @@ module.exports = ({encoded, network}) => {
     words,
     encoded: details.value,
   });
+
+  // Bytes that decode are not always a payment request that can be read
+  try {
+    parsePaymentRequest({request});
+  } catch (err) {
+    throw new Error('ExpectedValidPaymentRequestInRequestRecords');
+  }
 
   return {request};
 };

@@ -303,11 +303,16 @@ module.exports = ({delay, ids, lnd}) => {
         via: received.via,
       };
 
-      // Call the listener to tell it about the message
-      return listeners[message.type](msg, {
-        reply: !reply ? undefined : sendReply,
-        reply_bytes: !reply ? undefined : replyBytes,
-      });
+      // Call the listener to tell it about the message, and report a
+      // listener that throws, so that a message cannot end the process
+      try {
+        return listeners[message.type](msg, {
+          reply: !reply ? undefined : sendReply,
+          reply_bytes: !reply ? undefined : replyBytes,
+        });
+      } catch (err) {
+        return service.error([503, 'UnexpectedErrorInMessageListener', {err}]);
+      }
     });
   };
 

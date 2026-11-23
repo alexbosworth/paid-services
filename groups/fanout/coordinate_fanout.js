@@ -16,11 +16,13 @@ const {serviceTypeRegisterPendingFanout} = require('./../../service_types');
 const {serviceTypeRegisterSignedFanout} = require('./../../service_types');
 
 const findRecord = (records, type) => records.find(n => n.type === type);
+const fundsOf = utxos => sumOf(utxos.map(n => n.witness_utxo.tokens));
 const {isArray} = Array;
 const keySpendSignatureHexLength = 128;
 const makeGroupId = () => randomBytes(16).toString('hex');
 const minGroupCount = 3;
 const staleDate = () => new Date(Date.now() - (1000 * 60 * 10)).toISOString();
+const sumOf = arr => arr.reduce((sum, n) => sum + n, Number());
 const typeGroupId = '1';
 const uniq = arr => Array.from(new Set(arr));
 
@@ -220,6 +222,14 @@ module.exports = ({capacity, count, identity, lnd, members, rate}) => {
       return;
     }
 
+    // Group ids must be locked in before registering pending fanouts
+    if (!group.ids) {
+      return res.failure([
+        503,
+        'FanoutMembersAreNotLockedInToRegisterPendingFanout',
+      ]);
+    }
+
     // Cannot register pending when not part of the locked in group
     if (!group.ids.includes(req.from)) {
       return res.failure([403, 'MembershipNotPresentInLockedInFanoutMembers']);
@@ -232,6 +242,13 @@ module.exports = ({capacity, count, identity, lnd, members, rate}) => {
     }
 
     const proposal = decodeFanoutProposal({records: req.records});
+
+    const outputsCount = proposal.funding.length;
+
+    // Exit early when the inputs of the proposal cannot fund its outputs
+    if (fundsOf(proposal.utxos) <= capacity * outputsCount) {
+      return res.failure([400, 'ExpectedInputsToFundPendingFanoutOutputs']);
+    }
 
     // Register the pending fanout
     if (!group.proposed.find(n => n.id === req.from)) {
@@ -257,17 +274,14 @@ module.exports = ({capacity, count, identity, lnd, members, rate}) => {
       return success(encodeUnsignedFunding({psbt: group.unsigned}));
     }
 
-    // Put together the assembled PSBT
+    // Put together the assembled PSBT, with a promise, as assembling throws
+    // when the proposals do not add up, like when inputs do not cover a fee
     return assembleUnsignedPsbt({
       capacity,
       rate,
       proposed: group.proposed,
-    },
-    (err, res) => {
-      if (!!err) {
-        return failure(err);
-      }
-
+    })
+    .then(res => {
       group.unsigned = res.psbt;
 
       if (group.proposed.length === count) {
@@ -277,6 +291,16 @@ module.exports = ({capacity, count, identity, lnd, members, rate}) => {
       const {records} = encodeUnsignedFunding({psbt: res.psbt});
 
       return success({records});
+    },
+    err => {
+      const failed = [503, 'FailedToAssembleFunding'];
+
+      // The coordinator is told why, as the group cannot be funded
+      if (!!group.emitter.listenerCount('error')) {
+        group.emitter.emit('error', [].concat(failed).concat({err}));
+      }
+
+      return failure(failed);
     });
   });
 
@@ -295,6 +319,14 @@ module.exports = ({capacity, count, identity, lnd, members, rate}) => {
     // Exit early when this request is for a different fanout group
     if (idRecord.value !== id) {
       return;
+    }
+
+    // Group ids must be locked in before registering signatures
+    if (!group.ids) {
+      return res.failure([
+        503,
+        'FanoutMembersAreNotLockedInToRegisterSignedFanout',
+      ]);
     }
 
     // Cannot register signatures when not part of the locked in group

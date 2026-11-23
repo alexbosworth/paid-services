@@ -21,6 +21,11 @@ const tests = [
     error: 'ExpectedEnvironmentVariablesToValidateServerConfig',
   },
   {
+    args: {env: makeEnv({PAID_SERVICES_MAX_REQUESTS_PER_HOUR: '1.5'})},
+    description: 'A request limit is a count',
+    error: 'ExpectedMaxRequestsPerHourCountInServerConfig',
+  },
+  {
     args: {env: makeEnv({PAID_SERVICES_NETWORK_NODES: 'node'})},
     description: 'Valid node key is required',
     error: 'ExpectedCommaSeparatedListOfNetworkNodes',

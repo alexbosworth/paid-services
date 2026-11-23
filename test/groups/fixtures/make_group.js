@@ -10,6 +10,8 @@ const requestGroup = require('./request_group');
   {
     id: <Group Id Hex String>
     partners: <Get Locked In Partners Function>
+    proposed: <Add the Proposal of the Coordinator Function>
+    replies: [<Decoded Peer Response Object>]
     request: <Send A Peer Request Function>
   }
 */
@@ -26,8 +28,10 @@ module.exports = () => {
   });
 
   return {
+    replies,
     id: group.id,
     partners: group.partners,
+    proposed: group.proposed,
     request: request => requestGroup({group, replies, request, subscription}),
   };
 };

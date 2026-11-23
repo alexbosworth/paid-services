@@ -1,0 +1,6 @@
+{
+  "keptMtokens": "5000",
+  "maxActiveRefusals": 10,
+  "maxActiveRequests": 10,
+  "maxRequestsPerHour": 60
+}

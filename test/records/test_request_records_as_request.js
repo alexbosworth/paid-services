@@ -14,6 +14,18 @@ const recordsWithoutNetwork = '00790b25fe64410d00004080c1014181c20240004080c1014
 
 const tests = [
   {
+    args: {
+      encoded: encode([
+        {type: '0', value: '14'},
+        {type: '1', value: 'ff'.repeat(40)},
+        {type: '2', value: 'fd03e8'},
+      ]),
+      network: 'bitcoin',
+    },
+    description: 'Details that decode are expected to be a payment request',
+    error: 'ExpectedValidPaymentRequestInRequestRecords',
+  },
+  {
     args: {},
     description: 'An encoded payment request is expected',
     error: 'ExpectectedEncodedPaymentRequestRecordsToDecode',

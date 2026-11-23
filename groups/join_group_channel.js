@@ -18,6 +18,7 @@ const signPsbtEndpoint = '/walletrpc.WalletKit/SignPsbt';
     code: <Group Invite Code String>
     lnd: <Authenticated LND API Object>
     logger: <Winston Logger Object>
+    [max_capacity]: <Max Channel Capacity Tokens Number>
     max_rate: <Max Opening Chain Fee Tokens Per VByte Fee Rate Number>
   }
 
@@ -79,6 +80,17 @@ module.exports = (args, cbk) => {
         'getJoinDetails',
         ({getJoinDetails}, cbk) =>
       {
+        const isLimited = args.max_capacity !== undefined;
+
+        // Exit early when the group opens larger channels than allowed
+        if (isLimited && getJoinDetails.capacity > args.max_capacity) {
+          return cbk([
+            400,
+            'ExpectedHigherMaxCapacityToJoinGroup',
+            {needed_max_capacity: getJoinDetails.capacity},
+          ]);
+        }
+
         if (getJoinDetails.rate > args.max_rate) {
           return cbk([
             400,

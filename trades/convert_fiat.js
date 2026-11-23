@@ -7,7 +7,7 @@ const cached = {};
 const convert = (price, rate) => Math.round((price * 1e8) / (rate / 100));
 const defaultFiatRateProvider = 'coingecko';
 const interval = 1000;
-const isFresh = date => Date.now() - date > 1000 * 60 * 10;
+const isFresh = date => Date.now() - date < 1000 * 60 * 10;
 let isLocked = false;
 const isNumber = n => !isNaN(n);
 const {now} = Date;
@@ -86,17 +86,18 @@ module.exports = ({price, request}, cbk) => {
             return cbk(err);
           }
 
-          const [{rate}] = res.tickers;
+          const [ticker] = res.tickers;
 
-          if (!rate) {
+          // Exit early when the provider gives no rate for the currency
+          if (!ticker || !ticker.rate) {
             return cbk([503, 'ExpectedFiatRateFromRateProvider']);
           }
 
           // Update the value cache to avoid hammering the service
-          cached[fiat] = {rate, date: now()};
+          cached[fiat] = {date: now(), rate: ticker.rate};
 
           // Return the fresh value
-          return cbk(null, rate);
+          return cbk(null, ticker.rate);
         });
       }],
 

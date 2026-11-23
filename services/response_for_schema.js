@@ -18,6 +18,7 @@ const fieldExpectByteLimit = '1';
 const findId = records => records.find(n => n.type === '0');
 const findNamed = records => records.find(n => n.type === '1');
 const findService = records => records.find(n => n.type === '0');
+const {hasOwn} = Object;
 const hexAsString = hex => Buffer.from(hex, 'hex').toString('utf8');
 const recordForDesc = n => ({type: '2', value: n.toString('hex')});
 const recordForFields = fields => ({type: '3', value: fields.encoded});
@@ -106,11 +107,14 @@ module.exports = ({env, arguments}, cbk) => {
           return cbk([400, 'ExpectedNamedServiceIdForSchemaRequest']);
         }
 
-        if (!types[hexAsString(named.value)]) {
+        const serviceName = hexAsString(named.value);
+
+        // A name is only a name of a service: every object has a constructor
+        if (!hasOwn(types, serviceName)) {
           return cbk([404, 'UnrecognizedPaidServiceName']);
         }
 
-        const type = types[hexAsString(named.value)];
+        const type = types[serviceName];
 
         // A service id record is included when the service name was used
         return cbk(null, {id: type, type: recordForType(encodeNumber(type))});

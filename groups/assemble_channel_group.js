@@ -93,6 +93,11 @@ module.exports = ({capacity, count, identity, lnd, members, rate}) => {
   const errored = err => {
     coordinator.events.removeAllListeners();
 
+    // Exit early when nothing listens for errors, as after a first error
+    if (!emitter.listenerCount('error')) {
+      return;
+    }
+
     return emitter.emit('error', err);
   };
 
@@ -179,6 +184,7 @@ module.exports = ({capacity, count, identity, lnd, members, rate}) => {
             transaction: basePsbt.unsigned_transaction,
           }).id,
           to: coordinator.partners(identity).outbound || undefined,
+          transaction: basePsbt.unsigned_transaction,
         });
       });
 

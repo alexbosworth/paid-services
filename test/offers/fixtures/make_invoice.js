@@ -19,6 +19,7 @@ const sha256 = n => createHash('sha256').update(n).digest('hex');
     [features]: [{
       bit: <BOLT 09 Feature Bit Number>
     }]
+    [mtokens]: <Invoice Amount For Request Without One Millitokens String>
     [node_id]: <Invoice Signing Node Public Key Hex String>
     paths: [<Blinded Payment Path Object>]
     [secret]: <Invoice Signing Node Secret Key Hex String>
@@ -37,6 +38,7 @@ module.exports = args => {
     expires_at: args.expires_at,
     features: args.features,
     id: sha256(args.encoded),
+    mtokens: args.mtokens,
     node_id: args.node_id,
     paths: args.paths,
   })

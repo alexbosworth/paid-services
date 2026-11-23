@@ -1,8 +1,6 @@
-const {parseInvoiceRequest} = require('invoices');
-
-const erroneousRequestField = require('./erroneous_request_field');
+const {offerForRequest} = require('./../offers');
 const readMenuRequest = require('./read_menu_request');
-const tlvStreamRecords = require('./tlv_stream_records');
+const {tlvStreamRecords} = require('./../offers');
 const {typeMenuRequest} = require('./constants');
 
 const ignoredMenuRequest = {is_ignored: true, is_menu: true};
@@ -45,17 +43,14 @@ const isMenuRequest = n => n.type === typeMenuRequest;
   }
 */
 module.exports = args => {
-  // Exit early when the request did not arrive on a path
-  if (!args.path_id) {
-    return {};
-  }
-
-  const onPath = args.offers.filter(n => n.path_id === args.path_id);
+  const found = offerForRequest(args);
 
   // Exit early when the request did not arrive on a serviced offer path
-  if (!onPath.length) {
+  if (!found.is_on_path) {
     return {};
   }
+
+  const {error, offer, request} = found;
 
   // The menu request record is looked for before the request is checked,
   // since a menu request that is not valid is not replied to
@@ -63,41 +58,20 @@ module.exports = args => {
 
   const menuRequest = (records || []).find(isMenuRequest);
 
-  let request;
-
-  try {
-    request = parseInvoiceRequest({encoded: args.value});
-  } catch (err) {
-    // Exit early when a menu request is not valid under BOLT 12
-    if (!!menuRequest) {
-      return ignoredMenuRequest;
-    }
-
-    return {
-      error: {
-        erroneous_field: erroneousRequestField({
-          message: err.message,
-        }).erroneous_field,
-        message: err.message,
-      },
-    };
-  }
-
-  const offer = onPath.find(n => !!request.offer && n.offer === request.offer);
-
-  // Exit early when a menu request is not for an offer of the path
+  // Exit early when a menu request is not valid or not for an offer of the
+  // path, as it is not replied to
   if (!!menuRequest && !offer) {
     return ignoredMenuRequest;
   }
 
-  // Exit early when the request is not a request for an offer
-  if (!request.offer) {
-    return {request, error: {message: 'ExpectedInvoiceRequestForOffer'}};
+  // Exit early when the request could not be read
+  if (!!error && !request) {
+    return {error};
   }
 
-  // Exit early when the request is not for the offer of the path
-  if (!offer) {
-    return {request, error: {message: 'UnknownOfferForInvoiceRequest'}};
+  // Exit early when the request is not a valid request for the offer
+  if (!!error) {
+    return {error, request};
   }
 
   // Exit early when the request is a request for an invoice

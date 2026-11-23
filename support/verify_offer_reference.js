@@ -1,7 +1,7 @@
 const {parseOffer} = require('invoices');
 
 const isSupportOffer = require('./is_support_offer');
-const offerBitcoinNetwork = require('./offer_bitcoin_network');
+const {offerBitcoinNetwork} = require('./../offers');
 const {readServiceLabel} = require('./../service_records');
 
 const isKey = n => typeof n === 'string' && /^0[23][0-9a-f]{64}$/i.test(n);

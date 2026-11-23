@@ -104,16 +104,20 @@ module.exports = (args, cbk) => {
 
       // Decode swap request details
       requestDetails: ['getDecrypt', ({getDecrypt}, cbk) => {
-        const decoded = decodeOffToOnRecovery({
-          decrypt: getDecrypt.secret,
-          recovery: args.recovery,
-        });
+        try {
+          const decoded = decodeOffToOnRecovery({
+            decrypt: getDecrypt.secret,
+            recovery: args.recovery,
+          });
 
-        return cbk(null, {
-          hash: sha256(hexAsBuffer(decoded.secret)),
-          index: decoded.key_index,
-          tokens: decoded.tokens,
-        });
+          return cbk(null, {
+            hash: sha256(hexAsBuffer(decoded.secret)),
+            index: decoded.key_index,
+            tokens: decoded.tokens,
+          });
+        } catch (err) {
+          return cbk([400, 'ExpectedValidRecoveryToRequestLoopOut', {err}]);
+        }
       }],
 
       // Get the public key for the swap

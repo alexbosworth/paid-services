@@ -8,7 +8,7 @@ const {keys} = Object;
 // Make arguments for the method, replacing defaults with overrides
 const makeArgs = overrides => {
   const args = {
-    fetch: () => new Promise(resolve => resolve()),
+    fetch: () => new Promise(resolve => resolve({status: 200})),
     from: 'from',
     key: 'key',
     subject: 'subject',
@@ -56,6 +56,13 @@ const tests = [
     args: makeArgs({fetch: () => new Promise((n, reject) => reject('err'))}),
     description: 'A postmark email is not sent',
     error: [500, 'UnexpectedErrorPostingEmailToPostmark', {err: 'err'}],
+  },
+  {
+    args: makeArgs({
+      fetch: () => new Promise(resolve => resolve({status: 401})),
+    }),
+    description: 'A postmark email that is refused is not sent',
+    error: [503, 'UnexpectedPostmarkStatus', {code: 401}],
   },
   {
     args: makeArgs({}),

@@ -10,6 +10,7 @@ const emailApi = 'https://api.postmarkapp.com/email';
 const messageStream = 'outbound';
 const method = 'post';
 const postmarkKeyAttribute = 'X-Postmark-Server-Token';
+const sentStatus = 200;
 const {stringify} = JSON;
 
 /** Send an email using postmark email API
@@ -74,9 +75,14 @@ module.exports = ({fetch, from, key, subject, text, to}, cbk) => {
             [postmarkKeyAttribute]: key,
           },
         },
-        err => {
-          if (!!err) {
+        (err, res) => {
+          if (!!err || !res) {
             return cbk([500, 'UnexpectedErrorPostingEmailToPostmark', {err}]);
+          }
+
+          // An email that is refused is not an email that was sent
+          if (res.status !== sentStatus) {
+            return cbk([503, 'UnexpectedPostmarkStatus', {code: res.status}]);
           }
 
           return cbk();

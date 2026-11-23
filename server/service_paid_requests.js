@@ -3,7 +3,10 @@ const EventEmitter = require('events');
 const {subscribeToInvoices} = require('ln-service');
 
 const paidServiceEvent = require('./paid_service_event');
+const requestLimits = require('./request_limits');
 const {validateServerConfig} = require('./../config');
+
+const perHour = env => Number(env.PAID_SERVICES_MAX_REQUESTS_PER_HOUR);
 
 /** Service paid service requests
 
@@ -46,6 +49,9 @@ module.exports = ({env, fetch, lnd, network, payer}) => {
 
   validateServerConfig({env});
 
+  // Requests are limited over the life of the service
+  const limits = requestLimits({max_per_hour: perHour(env) || undefined});
+
   sub.on('error', err => {
     sub.removeAllListeners();
 
@@ -67,6 +73,7 @@ module.exports = ({env, fetch, lnd, network, payer}) => {
     return paidServiceEvent({
       env,
       fetch,
+      limits,
       lnd,
       network,
       payer,

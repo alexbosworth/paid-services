@@ -10,8 +10,14 @@ const isTimeout = n => Number.isSafeInteger(n) && n > 0;
 /** Pay a BOLT 12 offer: `getOfferInvoice` and then `payOfferInvoice`
 
   `mtokens` defaults to the offer amount, and is required when the offer has
-  no amount. An offer with an amount in a currency is not supported. Give the
-  `bip353_name` that the offer was found with, as BOLT 12 requires.
+  no amount. Give the `bip353_name` that the offer was found with, as BOLT 12
+  requires.
+
+  An offer with an amount in a currency is paid only with a `convert_fiat`
+  function, which is given the offer amount in the minor units of the
+  currency, like cents, and returns it in millitokens at the payer's rate.
+  The recipient converts the price, unless `mtokens` is given, and an
+  invoice for more than 2% over the payer's conversion is refused.
 
   The `payer_id` is a new key that LND derives in key family 808 at
   `payer_key_index`. Keep the index to be able to prove that the request and
@@ -19,6 +25,7 @@ const isTimeout = n => Number.isSafeInteger(n) && n > 0;
 
   {
     [bip353_name]: <BIP 353 Human Readable Name Offer Was Found With String>
+    [convert_fiat]: <Convert Fiat Function> ({amount, currency}, cbk) => {}
     lnd: <Authenticated LND API Object>
     max_fee_mtokens: <Maximum Routing Fee Millitokens String>
     [mtokens]: <Millitokens to Pay String>
@@ -37,6 +44,17 @@ const isTimeout = n => Number.isSafeInteger(n) && n > 0;
     payer_key_index: <Payer Id Key Index Number>
     secret: <Payment Preimage Hex String>
   }
+
+    convert_fiat:
+    {
+      amount: <Amount in Currency Minor Units Number>
+      currency: <ISO 4217 Currency Code String>
+    }
+
+    @returns via cbk
+    {
+      mtokens: <Millitokens String>
+    }
 */
 module.exports = (args, cbk) => {
   return new Promise((resolve, reject) => {
@@ -67,6 +85,7 @@ module.exports = (args, cbk) => {
       getInvoice: ['validate', ({}, cbk) => {
         return getOfferInvoice({
           bip353_name: args.bip353_name,
+          convert_fiat: args.convert_fiat,
           lnd: args.lnd,
           mtokens: args.mtokens,
           offer: args.offer,

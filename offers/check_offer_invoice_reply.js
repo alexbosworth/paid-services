@@ -4,6 +4,8 @@ const {parseOffer} = require('invoices');
 
 const {typeInvoiceError} = require('./constants');
 
+const isAtMost = (n, max) => !!max && BigInt(n) <= BigInt(max);
+
 /** Check that a reply to an invoice request is an invoice for the request
 
   An invoice error reply from the recipient, or an invoice that is not valid,
@@ -11,6 +13,10 @@ const {typeInvoiceError} = require('./constants');
 
   An invoice for an offer without an issuer id has to be signed by the final
   node of the `path` that the request was sent over, as BOLT 12 requires
+
+  An invoice for a request with an amount is for that amount. An invoice for
+  a request without one, where the recipient chooses the amount, is for at
+  most `max_mtokens`
 
   {
     path: {
@@ -24,7 +30,8 @@ const {typeInvoiceError} = require('./constants');
       value: <Reply Message Payload Hex String>
     }
     request: {
-      mtokens: <Requested Millitokens String>
+      [max_mtokens]: <Most Millitokens Unrequested Amount Can Be String>
+      [mtokens]: <Requested Millitokens String>
       request: <BOLT 12 Invoice Request String>
     }
   }
@@ -107,8 +114,14 @@ module.exports = ({path, reply, request}) => {
     return {error: [503, 'ExpectedUnexpiredInvoiceForOffer']};
   }
 
-  if (invoice.mtokens !== request.mtokens) {
+  // Exit early when the invoice is not for the amount that was asked for
+  if (!!request.mtokens && invoice.mtokens !== request.mtokens) {
     return {error: [503, 'ExpectedInvoiceForRequestedAmount']};
+  }
+
+  // Exit early when the amount the recipient chose is too high
+  if (!request.mtokens && !isAtMost(invoice.mtokens, request.max_mtokens)) {
+    return {error: [503, 'ExpectedInvoiceAmountWithinConvertedPriceForOffer']};
   }
 
   if (!invoice.paths.length) {

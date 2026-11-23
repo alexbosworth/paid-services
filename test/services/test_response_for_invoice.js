@@ -102,6 +102,15 @@ const tests = [
   },
   {
     args: makeArgs({
+      arguments: encode([
+        {type: '3', value: utf8AsHex('anchor-trade-secret:AAEB')},
+      ]),
+    }),
+    description: 'A description cannot mark an invoice as holding a trade',
+    error: [400, 'UnexpectedReservedDescriptionForNewInvoice'],
+  },
+  {
+    args: makeArgs({
       arguments: encode([{type: '1', value: utf8AsHex('0x10')}]),
     }),
     description: 'A hex amount is not read as a number',

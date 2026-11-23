@@ -67,6 +67,7 @@ The service types are:
 | Service Type | Service |
 |--------------|---------|
 | 1 | Support offer |
+| 2975068355 | Trade secret, as described in [Trade Secrets](trade_secrets.md) |
 
 ### Record Key
 
@@ -214,6 +215,64 @@ the service when it starts, like the offers that the menu of a support offer
 lists without their paths, as described in [Support Offers](support.md). A
 request for such an offer arrives on the paths of `offer`, so its offer records
 are those of the related offer with the `offer_paths` of `offer`.
+
+### Trade Secret Data
+
+The `service_data` of a trade secret service record, of `service_type`
+`2975068355`, as described in [Trade Secrets](trade_secrets.md), has these
+records:
+
+| Type | Name | Value |
+|------|------|-------|
+| 0 | `offer` | The trade offer, as its TLV stream bytes |
+| 2 | `key_index` | `tu64` index of the `offer_issuer_id` key, below 2^31 |
+| 4 | `path_ids` | List of the `path_id` values of the offer paths, each at least 16 bytes |
+| 6 | `max_unpaid_invoices_per_hour` | `tu64` limit on unpaid invoices |
+| 8 | `max_requests_per_hour` | `tu64` limit on requests answered |
+| 10 | `secrets` | List of secret entries |
+| 12 | `created_at` | `tu64` seconds since the Unix epoch when the trade was made |
+
+Each entry in `secrets` is a TLV stream with these records:
+
+| Type | Name | Value |
+|------|------|-------|
+| 0 | `secret` | The secret to sell, UTF-8 text of 1 to 100 bytes |
+| 2 | `expires_at` | `tu64` seconds since the Unix epoch when the secret stops being sold |
+
+`created_at` is when the trade was made, so that a reader can look back for
+invoices that it made for the trade since then, like to find out which of
+its secrets were sold while the service was stopped.
+
+The writer of trade secret data:
+
+- MUST set `offer`, `key_index`, `path_ids`, `secrets`, and `created_at`.
+- MUST set `secrets` to an entry for each secret that the trade sells, at
+    least one, and MUST NOT list a secret twice.
+- MUST set `secret` in each entry, and MAY set `expires_at` to when the secret
+    stops being sold.
+- MUST set `offer` to a trade offer, and follow the rules of support offer data
+    for `key_index`, `path_ids`, and the limits.
+- MAY write the record again with other `secrets`, like to add invite codes,
+    and then MUST keep its `offer`, `key_index`, `path_ids`, and `created_at`,
+    so that it is the same trade and its sales can still be found.
+- SHOULD keep the secrets that it sold lately in a record that it writes
+    again, like those sold in the last day, while it may still have to send
+    them to their buyers.
+
+The reader of trade secret data:
+
+- MUST NOT use the record when `offer` is not a trade offer, or its label has
+    another `service_type` or `service_version` than the record.
+- MUST NOT use the record when `secrets` is empty or lists a secret twice, or
+    when an entry is not a valid TLV stream, has an unknown even record, or
+    has a `secret` that is missing, empty, longer than 100 bytes, or not valid
+    UTF-8.
+- MUST follow the rules of support offer data for `key_index`, `path_ids`, and
+    the limits.
+- MUST NOT sell a secret that was sold with an earlier record of the trade.
+- MUST NOT sell a secret after its `expires_at`.
+
+A record holds the secrets, so whoever can read the record can read them.
 
 ## Rationale
 
@@ -476,3 +535,61 @@ since its `path_id` is shorter than 16 bytes:
 8be7be4d2778e0f75e185db756b735467d56a820349ebc282df7b45cb08e9422
 c659c806a91c91ba8f80b53a1d31
 ```
+
+A trade secret record with the same record key, for the trade offer of the
+[Trade Secrets](trade_secrets.md#test-vectors) test vectors. The
+`service_data` has the offer, a `key_index` of `0`, a `path_id` of 32 `01`
+bytes, one secret, `The cake is in the oven`, that expires on 2027-02-18,
+and a `created_at` of 2026-11-20:
+
+```
+00fd011e
+022006226e46111a0b59caaf126043eb5bbf28c34f3a5e332a1fc7b2b73cf188
+910f0603555344080201f40a0d43616b65206c6f636174696f6e0e04f4865700
+10980362c0a046dacce86ddd0343c6d3c7c79c2208ba0d9c9cf24a6d046d21d2
+1f90f703f76a39d05686e34a4420897e359371836145dd3973e3982568b60f84
+33adde6e0102f45e11a5e192d7bffa9a0ca04360755e9febc3028b93a709919c
+59b03dc444570032e3696551b393f36413bc9fc9b9ac53e166e256dca9ed2f93
+9bcdbb7626ecdedf86cd7d610c0e2f8cc0ab0563d308e053214b162103f006a1
+8d5653c4edf5391ff23a61f03ff83d237e880ee61187fa9f379a028e0afe3ba7
+15ad1b0004b153f0c302010104100d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d
+0200
+0421200101010101010101010101010101010101010101010101010101010101010101
+0a201f00175468652063616b6520697320696e20746865206f76656e02046b763480
+0c046aff8d80
+```
+
+- `00 fd011e`: `offer`, 286 bytes, as in the trade offer vector
+- `02 00`: `key_index` `0`
+- `04 21 20 ...`: `path_ids`, one 32 byte `path_id`
+- `0a 20 1f ...`: `secrets`, one entry of 31 bytes: `00 17 ...`, the
+    `secret` of 23 bytes, and `02 04 6b763480`, its `expires_at` of 2027-02-18
+- `0c 04 6aff8d80`: `created_at`, 2026-11-20
+
+With a `salt` of 32 `0b` bytes, the `seal_key` is the one above. The record,
+with the sealed data split into lines of 32 bytes:
+
+```
+626f73ff
+0004b153f0c3
+020101
+0400
+06200b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b
+08fd017f
+786ebee82e64cc201d5de7dd78a6bc828fcb73d7fba284ac0b3b7c20a79ffc9b
+7d7a37add5068a0584421b30f42d0acaa7b81f6ee867fceb07679d17aad8add9
+c6f495acf6be150883f12489830ceec97d62e7734e56daacd82f14075b6f2922
+d7589177b1a7185d7e39097d12f64183354dd26fd56b57cdbe20d3365267ae42
+8e410596b826ccfd0d5162e86f6095d6e7f21d2ea5259304abed089ca9929f3e
+4bb4d40aebf1addf232633dd03707edf82da2ac9b116894c006bdf7986b77a27
+28d4a0f9dfd3d89bc75858d1d82ca659acaad29b8fa1dbeff3868c26051893fc
+e77d23954f24e42befe8eb051e0af065f56a76772de6added177e1dc0d223c71
+fd5c4e911091d88ac9faeaf20dabac59814f4e4d02f1eb016ed981b6c111e93f
+7c7e91c21a0637b4056e22d587f5204f811f264585392da76adeccd141d3374c
+7cd43872fdd204635d8422c6a2ff756130d122793407ff8c23deb15ecc5fd661
+96ef76b0a6b8ad4d7eb4965d71e3ac9934d04ae92505e19db8b38fb0be5f28
+```
+
+- `00 04 b153f0c3`: `service_type` `2975068355`
+- `08 fd017f ...`: `sealed_data`, 383 bytes: 367 bytes of ciphertext and a 16
+    byte tag

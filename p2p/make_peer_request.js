@@ -7,7 +7,6 @@ const {sendMessageToPeer} = require('ln-service');
 const {subscribeToPeerMessages} = require('ln-service');
 
 const encodePeerRequest = require('./encode_peer_request');
-const parseRequestFailure = (msg, cbk) => { cbk([503, msg]); return {}; };
 const parseRequestMessage = require('./parse_request_message');
 
 const makeId = () => randomBytes(32).toString('hex');
@@ -109,11 +108,13 @@ module.exports = ({lnd, records, timeout, to, type}, cbk) => {
             return;
           }
 
+          // A message that cannot be read is not the response, and the
+          // response is still waited for
           const {response} = (() => {
             try {
               return parseRequestMessage(received);
             } catch (err) {
-              return parseRequestFailure(err.message, cbk);
+              return {};
             }
           })();
 

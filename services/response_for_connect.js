@@ -7,9 +7,11 @@ const {getPeers} = require('ln-service');
 const {returnResult} = require('asyncjs-util');
 
 const {isConnectEnabled} = require('./../config');
+const isPublicSocket = require('./is_public_socket');
 
 const asString = value => Buffer.from(value, 'hex').toString('utf8');
 const byteLength = hex => hex.length / 2;
+const dialTries = 3;
 const findSocket = records => records.find(n => n.type === '1');
 const maxSocketByteLength = 144;
 
@@ -78,6 +80,11 @@ module.exports = ({arguments, env, lnd, to}, cbk) => {
           return cbk([400, 'ExpectedShorterMessageToSendToInbox']);
         }
 
+        // The node is not to be made to reach into a private network
+        if (!isPublicSocket({socket: asString(socket.value)}).is_public) {
+          return cbk([400, 'ExpectedPublicSocketToConnectTo']);
+        }
+
         return cbk(null, asString(socket.value));
       }],
 
@@ -98,17 +105,24 @@ module.exports = ({arguments, env, lnd, to}, cbk) => {
             return cbk([404, 'FailedToFindNodeDetailsInGraph']);
           }
 
-          return cbk(null, res);
+          // A node can announce any address, so only public ones are used
+          const sockets = res.sockets.filter(({socket}) => {
+            return isPublicSocket({socket}).is_public;
+          });
+
+          return cbk(null, {sockets});
         });
       }],
 
       // Add the node
       addNode: ['getSockets', ({getSockets}, cbk) => {
         return asyncDetectSeries(getSockets.sockets, ({socket}, cbk) => {
+          // A socket that cannot be dialed is given up on after a few tries
           return addPeer({
             lnd,
             socket,
             public_key: to,
+            retry_count: dialTries,
           },
           err => cbk(null, !err));
         },

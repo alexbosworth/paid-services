@@ -7,6 +7,7 @@ const {returnResult} = require('asyncjs-util');
 const auth = (account, key) => `${account}:${key}`;
 const {keys} = Object;
 const method = 'post';
+const sentStatuses = [200, 201];
 const url = n => `https://api.twilio.com/2010-04-01/Accounts/${n}/Messages.json`;
 const utf8AsBase64 = utf8 => Buffer.from(utf8, 'utf8').toString('base64');
 
@@ -75,7 +76,8 @@ module.exports = ({account, fetch, from, key, text, to}, cbk) => {
             return cbk([500, 'UnexpectedErrorSendingSmsViaTwilio', {err}]);
           }
 
-          if (res.status !== 200) {
+          // A message that is made is answered with a created status
+          if (!sentStatuses.includes(res.status)) {
             return cbk([503, 'UnexpectedTwilioSmsStatus', {code: res.status}]);
           }
 

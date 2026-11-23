@@ -2,9 +2,9 @@ const {createHash} = require('node:crypto');
 
 const {parseOffer} = require('invoices');
 
-const bitcoinChains = require('./bitcoin_chains');
+const {bitcoinChains} = require('./../offers');
 const {menuSignatureTag} = require('./constants');
-const offerBitcoinNetwork = require('./offer_bitcoin_network');
+const {offerBitcoinNetwork} = require('./../offers');
 const {readServiceLabel} = require('./../service_records');
 
 const bufferAsHex = buffer => Buffer.from(buffer).toString('hex');

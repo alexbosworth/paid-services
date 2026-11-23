@@ -16,6 +16,21 @@ This service responds with metadata about a service
 
 This service delivers a list of available services
 
+## Request Limits
+
+A request is paid for with a push payment, and the response is paid back
+out of it. 5 tokens of each request are kept: a request that would leave
+less is not served and gets no response.
+
+No more than 10 requests are served at once, and no more than 60 in an hour.
+A request over a limit is answered with a failure, and gets no response when
+10 requests are already being answered with one.
+
+```
+# Change the number of requests served in an hour
+PAID_SERVICES_MAX_REQUESTS_PER_HOUR=60
+```
+
 ## Extended Services
 
 Other services can be configured and enabled using their relevant environment variables.
@@ -42,6 +57,10 @@ Initiate a connection to a node to peer with them
 # Enable connect service
 PAID_SERVICES_CONNECT=1
 ```
+
+A request can give a socket to connect to: a public IP address or a Tor v3
+onion address, with an optional port. Host names and addresses on private or
+local networks are refused.
 
 ### `inbox`
 

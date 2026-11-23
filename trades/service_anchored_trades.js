@@ -181,9 +181,11 @@ module.exports = ({lnd, request}) => {
         token: paging.token,
       },
       (err, res) => {
-        if (!!err) {
-          emitter.emit(err);
+        if (!!err && !!emitter.listenerCount('error')) {
+          emitter.emit('error', err);
+        }
 
+        if (!!err) {
           // Stop the service
           return stopService();
         }

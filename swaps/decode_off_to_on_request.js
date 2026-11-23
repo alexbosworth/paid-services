@@ -1,11 +1,14 @@
 const {decodeBigSize} = require('bolt01');
 const {decodeTlvStream} = require('bolt01');
+const {isPoint} = require('tiny-secp256k1');
 
 const {publicTypes} = require('./swap_field_types');
 
 const decodeNumber = encoded => decodeBigSize({encoded}).decoded;
 const findRecord = (records, type) => records.find(n => n.type === type);
-const isPublicKey = n => !!n && /^0[2-3][0-9A-F]{64}$/i.test(n);
+const hexAsBuffer = hex => Buffer.from(hex, 'hex');
+const isKeyHex = n => !!n && /^0[2-3][0-9A-F]{64}$/i.test(n);
+const isPublicKey = n => isKeyHex(n) && isPoint(hexAsBuffer(n));
 const lengthHashHex = 64;
 const maxTokens = 21e14;
 const {typeClaimCoopPublicKeyHash} = publicTypes;

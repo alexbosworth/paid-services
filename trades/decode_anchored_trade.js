@@ -9,6 +9,7 @@ const findDescription = records => records.find(n => n.type === '1');
 const findPrice = records => records.find(n => n.type === '2');
 const findSecret = records => records.find(n => n.type === '0');
 const hexAsUtf = n => !n ? '' : Buffer.from(n.value, 'hex').toString('utf8');
+const isBase64 = n => /^[A-Za-z0-9+/]+={0,2}$/.test(n);
 
 /** Decode an anchored trade data blob
 
@@ -40,6 +41,12 @@ module.exports = ({encoded}) => {
   }
 
   const data = encoded.slice(anchorPrefix.length);
+
+  // Exit early when there is anything that is not the encoded trade, as
+  // decoding would pass over it, like text added to a description
+  if (!isBase64(data)) {
+    return {};
+  }
 
   try {
     decodeTlvStream({encoded: base64AsHex(data)});

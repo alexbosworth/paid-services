@@ -31,6 +31,7 @@ const missingGroupPartners = 'NoGroupPartnersFound';
     lnd: <Authenticated LND API Object>
     overflow: <Expected Minimum Change Amount Tokens Number>
     [pending]: <Pending Channel Id Hex String>
+    rate: <Group Chain Fee Tokens Per VByte Rate Number>
     utxos: [{
       [non_witness_utxo]: <Non Witness Transaction Hex String>
       transaction_id: <Transaction Id Hex String>
@@ -71,6 +72,10 @@ module.exports = (args, cbk) => {
 
         if (!args.lnd) {
           return cbk([400, 'ExpectedAuthenticatedLndToRegisterPendingOpen']);
+        }
+
+        if (!args.rate) {
+          return cbk([400, 'ExpectedChainFeeRateToRegisterPendingOpen']);
         }
 
         if (!isArray(args.utxos)) {
@@ -189,6 +194,11 @@ module.exports = (args, cbk) => {
           outputs: tx.outputs.map(n => ({tokens: n.tokens})),
           unsigned: psbt.unsigned_transaction,
         });
+
+        // The funding should pay at least the chain fee rate of the group
+        if (estimated.rate < args.rate) {
+          return cbk([503, 'ExpectedGreaterChainFeeRateForGroupChannelPsbt']);
+        }
 
         // The utxos should be represented in the PSBT
         const missing = args.utxos.find(utxo => {

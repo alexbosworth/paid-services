@@ -23,7 +23,7 @@ const makeArgs = overrides => {
       PAID_SERVICES_INBOX_POSTMARK_API_KEY: 'key',
       PAID_SERVICES_INBOX_PRICE: '1',
     },
-    fetch: () => new Promise(resolve => resolve()),
+    fetch: () => new Promise(resolve => resolve({status: 200})),
     id: id1,
     lnd: makeLnd({
       getInvoice: ({id}, cbk) => {

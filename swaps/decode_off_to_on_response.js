@@ -1,5 +1,6 @@
 const {decodeBigSize} = require('bolt01');
 const {decodeTlvStream} = require('bolt01');
+const {isPoint} = require('tiny-secp256k1');
 
 const {requestRecordsAsRequest} = require('./../records');
 const {publicTypes} = require('./swap_field_types');
@@ -7,8 +8,10 @@ const {swapVersion} = require('./swap_field_types');
 
 const decodeNumber = encoded => decodeBigSize({encoded}).decoded;
 const findRecord = (records, type) => records.find(n => n.type === type);
+const hexAsBuffer = hex => Buffer.from(hex, 'hex');
 const isHash = n => n.length === 64;
-const isPublicKey = n => !!n && /^0[2-3][0-9A-F]{64}$/i.test(n); 
+const isKeyHex = n => !!n && /^0[2-3][0-9A-F]{64}$/i.test(n);
+const isPublicKey = n => isKeyHex(n) && isPoint(hexAsBuffer(n));
 const maxNum = BigInt(21e14);
 const paymentNonceLength = 64;
 const startIndex = 0;

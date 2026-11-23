@@ -184,6 +184,23 @@ const replyHops = async ({hops, isChannelsOnly, maxHops, relays}) => {
   return {reply, to: bufferAsHex(request.peer)};
 };
 
+// Request a reply and get the size of the onion message that was sent
+const sentBytes = async ({isLarge}) => {
+  const lnd = makeTestLnd({});
+
+  const requesting = method(makeArgs({lnd, overrides: {is_large: isLarge}}));
+
+  await untilSent({lnd, requesting});
+
+  subscriptionOf(lnd).emit('data', makeReceived({id: replyId, type: '66'}));
+
+  await requesting;
+
+  const [request] = sentBy(lnd);
+
+  return {bytes: request.onion.length};
+};
+
 // Request a reply that never comes and check the default timeout
 const requestUntilTimeout = async ({}) => {
   const lnd = makeTestLnd({});
@@ -319,6 +336,18 @@ const tests = [
     description: 'A path that starts at self has its reply path from the next',
     expected: {reply: [peer, identity], to: peer},
     method: replyHops,
+  },
+  {
+    args: {},
+    description: 'A request is sent in a regular onion message',
+    expected: {bytes: 1366},
+    method: sentBytes,
+  },
+  {
+    args: {isLarge: true},
+    description: 'A large request is sent in a large onion message',
+    expected: {bytes: 32834},
+    method: sentBytes,
   },
   {
     args: {},

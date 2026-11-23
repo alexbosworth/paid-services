@@ -9,16 +9,17 @@ const network = require('./../../network');
 const {path} = require('./fixtures/request_offer_invoice');
 const {pathTo} = require('./fixtures/request_offer_invoice');
 const {refusal} = require('./fixtures/request_offer_invoice');
+const replyInvoiceError = require('./../../offers/reply_invoice_error');
 const {request} = require('./fixtures/request_offer_invoice');
 const {unissuedRequest} = require('./fixtures/request_offer_invoice');
 
 const ended = [503, 'NetworkReplyListenerEnded'];
 
 // Reply to a request with the reply the fake LND has, noting that it was sent
-const fakeReply = ({lnd, message}, cbk) => {
-  lnd.sent.push(message.value);
+const fakeReply = (args, cbk) => {
+  args.lnd.sent.push(args.message.value);
 
-  return lnd.reply(message.value, cbk);
+  return args.lnd.reply(args, cbk);
 };
 
 // Replies are faked so that no onion messages are sent
@@ -29,6 +30,24 @@ const method = require('./../../offers/request_offer_invoice');
 // The recipient replies with a message of a type
 const replyWith = (type, value) => ({}, cbk) => {
   return cbk(null, {reply: {type, value}});
+};
+
+// An invoice error that says that the invoice did not fit in a regular reply
+const tooLarge = replyInvoiceError({
+  is_reply_too_large: true,
+  message: 'InvoiceTooLarge',
+})
+.encoded;
+
+// The recipient replies that its invoice is too large to a regular request,
+// and with a reply to a large request
+const replyToLarge = reply => (args, cbk) => {
+  // Exit early when the request is of the regular size
+  if (!args.is_large) {
+    return replyWith('68', tooLarge)(args, cbk);
+  }
+
+  return reply(args, cbk);
 };
 
 // Make a fake LND that replies to a request
@@ -127,6 +146,24 @@ const tests = [
     },
     description: 'An invoice from the end of the path sent over is added',
     expected: {replies: [{invoice: fromNodeSix.invoice}], sent: 1},
+  },
+  {
+    args: makeArgs({reply: replyToLarge(replyWith('66', good.encoded))}),
+    description: 'A request is sent again, large, when its reply did not fit',
+    expected: {replies: [{invoice: good.invoice}], sent: 2},
+  },
+  {
+    args: makeArgs({reply: replyToLarge(({}, cbk) => cbk(ended))}),
+    description: 'No reply to the large request is a failure',
+    expected: {replies: [{err: 'NetworkReplyListenerEnded'}], sent: 2},
+  },
+  {
+    args: {
+      ...makeArgs({reply: replyWith('68', tooLarge)}),
+      is_large: true,
+    },
+    description: 'A large request is not sent again',
+    expected: {replies: [{error: 'OfferInvoiceRequestFailed'}], sent: 1},
   },
   {
     args: makeArgs({reply: ({}, cbk) => cbk(ended)}),

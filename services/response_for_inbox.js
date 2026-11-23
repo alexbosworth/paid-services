@@ -4,6 +4,7 @@ const {decodeTlvStream} = require('bolt01');
 const {returnResult} = require('asyncjs-util');
 
 const {executeInboxAction} = require('./../actions');
+const {inboxActionArguments} = require('./../actions');
 const {isEmailConfigured} = require('./../config');
 const {isSmsConfigured} = require('./../config');
 
@@ -51,6 +52,13 @@ module.exports = ({arguments, env, fetch, id, lnd}, cbk) => {
           decodeTlvStream({encoded: arguments});
         } catch (err) {
           return cbk([400, 'ExpectedTlvStreamArgumentsForInboxService']);;
+        }
+
+        // Check the message before a paywall is made to deliver it
+        try {
+          inboxActionArguments({encoded: arguments});
+        } catch (err) {
+          return cbk([400, err.message]);
         }
 
         if (!env) {

@@ -54,6 +54,9 @@ module.exports = ({id, lnd, ms}, cbk) => {
         sub.on('error', err => {
           clearTimeout(timeout);
 
+          // Stop listening, so that the response is given once
+          sub.removeAllListeners();
+
           return cbk([503, 'UnexpectedErrorWaitingForResponse', {err}]);
         });
 

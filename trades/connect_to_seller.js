@@ -240,6 +240,11 @@ module.exports = ({lnd, logger, nodes}, cbk) => {
 
       // Confirm the connection
       confirmConnected: ['connect', ({connect}, cbk) => {
+        // Exit early when no node was connected to
+        if (!connect) {
+          return cbk();
+        }
+
         return asyncRetry({interval, times}, cbk => {
           return getPeers({lnd}, (err, res) => {
             if (!!err) {

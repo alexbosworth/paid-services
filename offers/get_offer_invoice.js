@@ -8,12 +8,16 @@ const {returnResult} = require('asyncjs-util');
 const {signBytes} = require('ln-service');
 
 const invoiceRequestForOffer = require('./invoice_request_for_offer');
+const offerCurrencyAmount = require('./offer_currency_amount');
 const offerInvoiceFailure = require('./offer_invoice_failure');
 const {payerKeyFamily} = require('./constants');
 const requestOfferInvoice = require('./request_offer_invoice');
 const {resolvePathIntroductions} = require('./../network');
 
 const defaultTimeoutMs = 30000;
+const isFunction = n => typeof n === 'function';
+const isMtokens = n => typeof n === 'string' && /^[1-9]\d*$/.test(n);
+const {isSafeInteger} = Number;
 const isTimeout = n => Number.isSafeInteger(n) && n > 0;
 const placeholderPayerId = '031b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f';
 const typeSchnorr = 'schnorr';
@@ -21,8 +25,17 @@ const typeSchnorr = 'schnorr';
 /** Get an invoice for a BOLT 12 offer
 
   `mtokens` defaults to the offer amount, and is required when the offer has
-  no amount. An offer with an amount in a currency is not supported. Give the
-  `bip353_name` that the offer was found with, as BOLT 12 requires.
+  no amount. Give the `bip353_name` that the offer was found with, as BOLT 12
+  requires. Give `records` to add records to the request, in the
+  experimental range of invoice requests, like for a protocol that the
+  recipient knows.
+
+  An offer with an amount in a currency is paid only with a `convert_fiat`
+  function, which is given the offer amount in the minor units of the
+  currency, like cents, and returns it in millitokens at the payer's rate.
+  The request has no amount, unless `mtokens` is given, so the recipient
+  converts the price, and an invoice for more than 2% over the payer's
+  conversion is refused.
 
   The request is sent over each path of the offer in turn, waiting `timeout`
   for each, until a path gives back an invoice, or the recipient replies
@@ -41,10 +54,16 @@ const typeSchnorr = 'schnorr';
 
   {
     [bip353_name]: <BIP 353 Human Readable Name Offer Was Found With String>
+    [convert_fiat]: <Convert Fiat Function> ({amount, currency}, cbk) => {}
+    [is_large]: <Send Request In a Large Onion Message Bool>
     lnd: <Authenticated LND API Object>
     [mtokens]: <Millitokens to Pay String>
     offer: <BOLT 12 Offer String>
     [payer_note]: <Payer Note String>
+    [records]: [{
+      type: <Invoice Request Experimental Record Type Number String>
+      value: <Record Value Hex String>
+    }]
     [timeout]: <Wait For Invoice Over Each Path Milliseconds Number>
   }
 
@@ -76,12 +95,27 @@ const typeSchnorr = 'schnorr';
     payer_id: <Payer Public Key Hex String>
     payer_key_index: <Payer Id Key Index Number>
   }
+
+    convert_fiat:
+    {
+      amount: <Amount in Currency Minor Units Number>
+      currency: <ISO 4217 Currency Code String>
+    }
+
+    @returns via cbk
+    {
+      mtokens: <Millitokens String>
+    }
 */
 module.exports = (args, cbk) => {
   return new Promise((resolve, reject) => {
     return asyncAuto({
       // Check arguments
       validate: cbk => {
+        if (!!args.convert_fiat && !isFunction(args.convert_fiat)) {
+          return cbk([400, 'ExpectedConvertFiatFunctionToGetOfferInvoice']);
+        }
+
         if (!args.lnd) {
           return cbk([400, 'ExpectedLndToGetOfferInvoice']);
         }
@@ -100,17 +134,49 @@ module.exports = (args, cbk) => {
       // Get the network of the node to pay the offer on
       getNetwork: ['validate', ({}, cbk) => getNetwork({lnd: args.lnd}, cbk)],
 
+      // Convert an offer amount in a currency to the millitokens to request
+      convertFiat: ['validate', ({}, cbk) => {
+        const {amount, currency} = offerCurrencyAmount({offer: args.offer});
+
+        // Exit early when there is no amount in a currency to convert
+        if (!currency || !args.convert_fiat) {
+          return cbk(null, {});
+        }
+
+        if (!isSafeInteger(amount)) {
+          return cbk([400, 'ExpectedSafeCurrencyAmountInOfferToPay']);
+        }
+
+        return args.convert_fiat({amount, currency}, (err, res) => {
+          if (!!err) {
+            return cbk([503, 'FailedToConvertFiatAmountToPayOffer', {err}]);
+          }
+
+          if (!res || !isMtokens(res.mtokens)) {
+            return cbk([503, 'ExpectedConvertedMillitokensToPayOffer']);
+          }
+
+          return cbk(null, {mtokens: res.mtokens});
+        });
+      }],
+
       // Make the request with a placeholder payer id, to check that it can be
       // made before a payer key is derived for it
-      checkRequest: ['getNetwork', asyncify(({getNetwork}) => {
+      checkRequest: [
+        'convertFiat',
+        'getNetwork',
+        asyncify(({convertFiat, getNetwork}) =>
+      {
         try {
           return invoiceRequestForOffer({
             bip353_name: args.bip353_name,
+            converted_mtokens: convertFiat.mtokens,
             mtokens: args.mtokens,
             network: getNetwork.bitcoinjs,
             offer: args.offer,
             payer_id: placeholderPayerId,
             payer_note: args.payer_note,
+            records: args.records,
           });
         } catch (err) {
           throw [400, err.message];
@@ -143,18 +209,21 @@ module.exports = (args, cbk) => {
 
       // Make the unsigned invoice request for the offer with the payer id
       unsigned: [
+        'convertFiat',
         'getNetwork',
         'getPayerKey',
-        asyncify(({getNetwork, getPayerKey}) =>
+        asyncify(({convertFiat, getNetwork, getPayerKey}) =>
       {
         try {
           return invoiceRequestForOffer({
             bip353_name: args.bip353_name,
+            converted_mtokens: convertFiat.mtokens,
             mtokens: args.mtokens,
             network: getNetwork.bitcoinjs,
             offer: args.offer,
             payer_id: getPayerKey.public_key,
             payer_note: args.payer_note,
+            records: args.records,
           });
         } catch (err) {
           throw [400, err.message];
@@ -182,7 +251,12 @@ module.exports = (args, cbk) => {
             signature: sign.signature,
           });
 
-          return {encoded, request, mtokens: unsigned.mtokens};
+          return {
+            encoded,
+            request,
+            max_mtokens: unsigned.max_mtokens,
+            mtokens: unsigned.mtokens,
+          };
         } catch (err) {
           throw [503, 'FailedToCreateSignedInvoiceRequest', {err}];
         }
@@ -195,6 +269,7 @@ module.exports = (args, cbk) => {
             path,
             replies,
             request,
+            is_large: args.is_large,
             lnd: args.lnd,
             timeout: args.timeout || defaultTimeoutMs,
           },

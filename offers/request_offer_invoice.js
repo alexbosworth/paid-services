@@ -3,6 +3,7 @@ const asyncReflect = require('async/reflect');
 const {returnResult} = require('asyncjs-util');
 
 const checkOfferInvoiceReply = require('./check_offer_invoice_reply');
+const isReplyTooLarge = require('./is_reply_too_large');
 const {requestNetworkReply} = require('./../network');
 const {typeInvoice} = require('./constants');
 const {typeInvoiceError} = require('./constants');
@@ -21,7 +22,11 @@ const {isArray} = Array;
 
   The reply path goes back along the route of the request.
 
+  A request that is not sent large is sent once more in a large onion message
+  when the recipient answers that its reply was too large for a regular one.
+
   {
+    [is_large]: <Send Request In a Large Onion Message Bool>
     lnd: <Authenticated LND API Object>
     path: {
       hops: [{
@@ -95,6 +100,7 @@ module.exports = (args, cbk) => {
         }
 
         return requestNetworkReply({
+          is_large: args.is_large,
           lnd: args.lnd,
           message: {type: typeInvoiceRequest, value: args.request.encoded},
           path: args.path,
@@ -104,19 +110,59 @@ module.exports = (args, cbk) => {
         cbk);
       })],
 
+      // Send the request once more, large, when its reply did not fit
+      getLarge: ['getReply', asyncReflect(({getReply}, cbk) => {
+        // Exit early when there was no reply, or the request was sent large
+        if (!getReply.value || !!args.is_large) {
+          return cbk();
+        }
+
+        const {reply} = getReply.value;
+
+        // Exit early when the reply is not an invoice error
+        if (reply.type !== typeInvoiceError) {
+          return cbk();
+        }
+
+        // Exit early when the invoice error is about something else
+        if (!isReplyTooLarge({encoded: reply.value}).is_reply_too_large) {
+          return cbk();
+        }
+
+        return requestNetworkReply({
+          is_large: true,
+          lnd: args.lnd,
+          message: {type: typeInvoiceRequest, value: args.request.encoded},
+          path: args.path,
+          timeout: args.timeout,
+          types: [typeInvoice, typeInvoiceError],
+        },
+        cbk);
+      })],
+
+      // The reply to the large request is the answer when there is one
+      answer: ['getLarge', 'getReply', ({getLarge, getReply}, cbk) => {
+        // Exit early when the request was sent again, large
+        if (!!getLarge.error || !!getLarge.value) {
+          return cbk(null, getLarge);
+        }
+
+        return cbk(null, getReply);
+      }],
+
       // Add the reply over the path to the replies
-      replies: ['getReply', ({getReply}, cbk) => {
+      replies: ['answer', ({answer}, cbk) => {
         // Exit early when the request was not sent
-        if (!getReply.error && !getReply.value) {
+        if (!answer.error && !answer.value) {
           return cbk(null, args.replies);
         }
 
         // Exit early when there was no reply, so the next path is tried
-        if (!!getReply.error) {
-          return cbk(null, [].concat(args.replies, {err: getReply.error}));
+        if (!!answer.error) {
+          return cbk(null, [].concat(args.replies, {err: answer.error}));
         }
 
-        const {reply} = getReply.value;
+        const {reply} = answer.value;
 
         const {error, invoice} = checkOfferInvoiceReply({
           reply,

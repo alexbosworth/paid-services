@@ -1,6 +1,6 @@
 const {parseOffer} = require('invoices');
 
-const offerBitcoinNetwork = require('./offer_bitcoin_network');
+const {offerBitcoinNetwork} = require('./../offers');
 const {readServiceLabel} = require('./../service_records');
 const {recordVersion} = require('./constants');
 const {serviceTypes} = require('./../service_records');

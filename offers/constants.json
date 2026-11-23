@@ -1,6 +1,17 @@
 {
+  "convertedPriceMarginBasisPoints": 200,
+  "derivedKeyFamily": 806,
+  "invoiceExpiryMs": 3600000,
+  "maxExperimentalRequestType": "2999999999",
+  "maxSignatureType": 1000,
+  "minExperimentalRequestType": "2000000000",
+  "minSignatureType": 240,
   "payerKeyFamily": 808,
+  "preimageSealSaltBytes": 16,
   "typeInvoice": "66",
   "typeInvoiceError": "68",
-  "typeInvoiceRequest": "64"
+  "typeInvoiceRequest": "64",
+  "typeOfferChains": "2",
+  "typeReplyTooLarge": "805807",
+  "typeRequestSignature": "240"
 }

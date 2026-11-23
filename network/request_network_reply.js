@@ -31,6 +31,7 @@ const isTimeout = n => Number.isSafeInteger(n) && n > 0;
   reply path goes back from there.
 
   {
+    [is_large]: <Send In a Large Onion Message Bool>
     lnd: <Authenticated LND API Object>
     [max_reply_hops]: <Maximum Reply Path Hops Count Number>
     message: {
@@ -262,6 +263,7 @@ module.exports = (args, cbk) => {
         // Send the message with a reply path back the way it goes
         const sending = sendMessage({
           inbound: getOutbound.hops,
+          is_large: !!args.is_large || undefined,
           key: getOutbound.key,
           lnd: args.lnd,
           message: args.message,

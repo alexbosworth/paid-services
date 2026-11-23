@@ -12,7 +12,6 @@ const {signSchnorr} = require('tiny-secp256k1');
 const openNote = require('./../../support/open_support_note');
 const openSupportNote = require('./../../support/support_note_for_invoice');
 const sealNote = require('./../../support/seal_support_note');
-const supportNoteKey = require('./../../support/support_note_key');
 
 const id = '49cc2209d036c94d6e522c73af1fb6332a22a86b8a7722613864f5616bcaa9e4';
 const notUtf8 = '0d'.repeat(16) + '7b31b6a5ddc81924c0e859c3d219efc6d2';
@@ -74,20 +73,6 @@ const sealAndOpen = ({note}) => {
 };
 
 const tests = [
-  {
-    args: {preimage, salt},
-    description: 'The key is the tagged hash of the preimage and the salt',
-    expected: {
-      key: 'ba1e5d0f1417a2fcf124eb54fcfb0f169b81fefe4fcaff667ba06f213b27a2af',
-    },
-    method: supportNoteKey,
-  },
-  {
-    args: {preimage, salt: '0c'.repeat(15)},
-    description: 'A salt is 16 bytes',
-    error: 'ExpectedSaltForSupportNoteKey',
-    method: supportNoteKey,
-  },
   {
     args: {preimage, salt, note: 'Thank you!'},
     description: 'A note is sealed after its salt, with its tag after it',

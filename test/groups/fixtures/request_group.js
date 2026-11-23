@@ -14,6 +14,7 @@ const requestId = () => '00'.repeat(32);
     request: {
       [from]: <Requesting Node Public Key Hex String>
       [id]: <Group Id Hex String>
+      [records]: [<Peer Request Record Object>]
       type: <Peer Request Type Number String>
     }
     subscription: <Peer Message Subscription Event Emitter Object>
@@ -25,9 +26,11 @@ const requestId = () => '00'.repeat(32);
 module.exports = args => {
   const before = args.replies.length;
 
+  const id = args.request.id || args.group.id;
+
   const {message} = encodePeerRequest({
     id: requestId(),
-    records: [{type: '1', value: args.request.id || args.group.id}],
+    records: args.request.records || [{type: '1', value: id}],
     type: args.request.type,
   });
 

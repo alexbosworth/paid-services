@@ -9,7 +9,37 @@ const inboxDescription = '44656c697665722061206d65737361676520746f2074686973206e
 const inboxFields = '0022001b4d65737361676520746f2064656c6976657220746f20696e626f780103fd01180130002b5265706c7920656d61696c2061646472657373206f72206f7468657220636f6e74616374206d6574686f64010190';
 const pingDescription = 'Get a pong response to a ping payment';
 
+// Make the arguments of a request for the schema of a named service
+const named = service => encodeTlvStream({
+  records: [{
+    type: '0',
+    value: encodeTlvStream({
+      records: [{type: '1', value: Buffer.from(service).toString('hex')}],
+    }).encoded,
+  }],
+}).encoded;
+
 const tests = [
+  {
+    args: {arguments: named('unknown'), env: {}},
+    description: 'A name that is not a service has no schema',
+    error: [404, 'UnrecognizedPaidServiceName'],
+  },
+  {
+    args: {arguments: named('constructor'), env: {}},
+    description: 'A name that every object has is not a service',
+    error: [404, 'UnrecognizedPaidServiceName'],
+  },
+  {
+    args: {arguments: named('__proto__'), env: {}},
+    description: 'The name of the prototype of an object is not a service',
+    error: [404, 'UnrecognizedPaidServiceName'],
+  },
+  {
+    args: {arguments: named('toString'), env: {}},
+    description: 'The name of a method of an object is not a service',
+    error: [404, 'UnrecognizedPaidServiceName'],
+  },
   {
     args: {arguments: '0003000102', env: {}},
     description: 'Numerical lookup for schema',

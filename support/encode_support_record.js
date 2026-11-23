@@ -1,7 +1,7 @@
 const {encodeTlvStream} = require('bolt01');
 const {parseOffer} = require('invoices');
 
-const callOrThrow = require('./call_or_throw');
+const {callOrThrow} = require('./../offers');
 const {encodeServiceRecord} = require('./../service_records');
 const {listAsHex} = require('./../service_records');
 const {maxKeyIndex} = require('./constants');

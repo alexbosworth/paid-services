@@ -1,6 +1,6 @@
 const {createHash} = require('node:crypto');
 
-const bitcoinChains = require('./bitcoin_chains');
+const {bitcoinChains} = require('./../offers');
 const {payerOfferSignatureTag} = require('./constants');
 
 const bufferAsHex = buffer => Buffer.from(buffer).toString('hex');

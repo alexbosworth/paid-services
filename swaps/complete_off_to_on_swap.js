@@ -51,18 +51,23 @@ const {transactionFromComponents} = require('@alexbosworth/blockchain');
 const {v1OutputScript} = require('p2tr');
 
 const {bech32Prefixes} = require('./../config');
+const checkSwapCosts = require('./check_swap_costs');
 const decodeLoopResponse = require('./decode_loop_response');
 const decodeOffToOnRecovery = require('./decode_off_to_on_recovery');
 const decodeOffToOnResponse = require('./decode_off_to_on_response');
 const {invoiceNetworks} = require('./constants');
+const isRefundSpend = require('./is_refund_spend');
+const {minConfirmations} = require('./constants');
 const {typePayMetadata} = require('./swap_field_types');
 
 const blockMs = 1000 * 60 * 10;
 const bufferAsHex = buffer => buffer.toString('hex');
 const {ceil} = Math;
+const confsFor = (n, net) => n || minConfirmations[net] || defaultConfsCount;
 const decompileScript = script => scriptAsScriptElements({script}).elements;
 const defaultConfsCount = 1;
 const defaultDepositSettleTimeoutMs = 1000 * 60 * 10;
+const defaultMaxDeposit = 31000;
 const defaultMaxFeeMultiplier = 1000;
 const defaultMaxPreimagePushFee = 10;
 const defaultMinSweepBlocks = 20;
@@ -77,13 +82,18 @@ const fuzzTimelock = 1;
 const getLoopCoopSignedTransaction = asyncTimeout(getCoopSignedTx, 1000 * 30);
 const hexAsBuffer = hex => Buffer.from(hex, 'hex');
 const {isArray} = Array;
+const isDisclosed = n => !n.is_failed || !!(n.failed || {}).is_invalid_payment;
+const isNotFound = err => isArray(err) && err.slice().shift() === 404;
 const {max} = Math;
 const maxClaimMultiple = (r, t) => Math.min(1000, ((1000 + t) / 150) / r);
 const maxCoopMultiple = (r, t) => Math.min(1000, ((1000 + t) / 100) / r);
 const maxWaitMs = 2147483647;
 const messageRejected = 'PaymentRejectedByDestination';
 const {min} = Math;
+const maxDepositOf = n => n === undefined ? defaultMaxDeposit : n;
+const mtokensOf = request => parsePaymentRequest({request}).mtokens;
 const minBlockMs = 1000 * 60;
+const minTimeoutBlocks = 60;
 const minTokens = 10000;
 const pollInterval = {btcregtest: 100};
 const ppmRate = (fee, total) => fee * 1e6 / total;
@@ -110,8 +120,10 @@ const witnessVersionTaproot = 1;
     [is_loop_service]: <Complete Swap With Lightning Loop Service Bool>
     [is_uncooperative]: <Avoid Cooperative Signing Bool>
     lnd: <Autenticated LND API Object>
+    [max_deposit]: <Max Deposit Tokens Number> // default: 31000
     max_fee_deposit: <Max Routing Fee Tokens For Deposit Number>
     max_fee_funding: <Max Routing Fee Tokens For Funding Number>
+    [max_swap_fee]: <Max Deposit and Funding Over Swap Tokens Number>
     [min_confirmations]: <Confirmation Blocks Number>
     recovery: <Swap Request Recovery Hex String>
     [request]: <Request Function>
@@ -347,6 +359,95 @@ module.exports = (args, cbk) => {
         return cbk();
       }],
 
+      // Check that the deposit and the funding ask for no more than allowed
+      checkCosts: [
+        'checkSwapId',
+        'requestDetails',
+        'responseDetails',
+        asyncify(({requestDetails, responseDetails}) =>
+      {
+        const deposit = responseDetails.deposit_request;
+
+        try {
+          return checkSwapCosts({
+            // A Loop deposit is a payment request for its amount
+            deposit_mtokens: !deposit ? responseDetails.deposit_mtokens : (
+              mtokensOf(deposit)
+            ),
+            funding_mtokens: mtokensOf(responseDetails.request),
+            max_deposit: maxDepositOf(args.max_deposit),
+            max_swap_fee: args.max_swap_fee,
+            tokens: requestDetails.tokens,
+          });
+        } catch (err) {
+          throw [400, err.message];
+        }
+      })],
+
+      // Find out if the secret was pushed before, like before a restart
+      getPushPayment: ['requestDetails', ({requestDetails}, cbk) => {
+        // Exit early when the secret is not pushed with a payment
+        if (!!args.is_loop_service) {
+          return cbk(null, {});
+        }
+
+        const privateKey = hexAsBuffer(requestDetails.coop_private_key);
+
+        const id = sha256(publicKeyFor(privateKey));
+
+        return getPayment({id, lnd: args.lnd}, (err, res) => {
+          // Exit early when no payment pushed the secret
+          if (isNotFound(err)) {
+            return cbk(null, {});
+          }
+
+          if (!!err) {
+            return cbk(err);
+          }
+
+          // A push that failed before its destination did not give the
+          // secret away, like a push that found no route
+          return cbk(null, {is_pushed: isDisclosed(res)});
+        });
+      }],
+
+      // Check that a swap that is not paid for yet times out late enough to
+      // have time to sweep its funds
+      checkTimeout: [
+        'getFundPayment',
+        'getHeight',
+        'getPushPayment',
+        'responseDetails',
+        ({getFundPayment, getHeight, getPushPayment, responseDetails}, cbk) =>
+      {
+        // Exit early when the swap was paid for before, like before a restart
+        if (!!getFundPayment.payment || !!getFundPayment.pending) {
+          return cbk(null, {});
+        }
+
+        // Exit early when the secret is out, as the funds have to be swept
+        if (!!getPushPayment.is_pushed) {
+          return cbk(null, {});
+        }
+
+        const {timeout} = responseDetails;
+
+        const blocks = timeout - getHeight.current_block_height;
+
+        // Exit early when there is time to pay for the swap and to sweep it
+        if (blocks >= minTimeoutBlocks) {
+          return cbk(null, {});
+        }
+
+        // A swap that another wallet pays for can be paid for already, so its
+        // funds are still looked for, but nothing more is paid or asked for
+        if (!!args.is_external_funding) {
+          return cbk(null, {is_late: true});
+        }
+
+        return cbk([400, 'ExpectedLaterTimeoutHeightForOffToOnSwap']);
+      }],
+
       // Initiate the Loop service connection for swap cosigning and releases
       loopService: [
         'getNetwork',
@@ -392,13 +493,22 @@ module.exports = (args, cbk) => {
 
       // Pay the funding request that is locked to the swap hash
       payToFund: [
+        'checkCosts',
         'checkSwapId',
+        'checkTimeout',
         'getFundPayment',
         'responseDetails',
-        asyncReflect(({getFundPayment, responseDetails}, cbk) =>
+        asyncReflect(({checkTimeout, getFundPayment, responseDetails}, cbk) =>
       {
         // Exit early when the payment is pending
         if (!!getFundPayment.payment || !!getFundPayment.pending) {
+          return cbk();
+        }
+
+        // Exit early when it is too late to ask for the swap to be paid for
+        if (!!checkTimeout.is_late) {
+          args.emitter.emit('update', {too_late_to_pay_for_swap: true});
+
           return cbk();
         }
 
@@ -590,7 +700,9 @@ module.exports = (args, cbk) => {
 
       // Lock funds off-chain to the deposit
       payToDeposit: [
+        'checkCosts',
         'checkSwapId',
+        'checkTimeout',
         'deadline',
         'getDepositPayment',
         'getNetwork',
@@ -599,6 +711,7 @@ module.exports = (args, cbk) => {
         'startHeight',
         'swap',
         ({
+          checkTimeout,
           deadline,
           getNetwork,
           getDepositPayment,
@@ -609,8 +722,15 @@ module.exports = (args, cbk) => {
         },
         cbk) =>
       {
+        const confs = confsFor(args.min_confirmations, getNetwork.network);
+
         // Exit early when deposit payment is already existing
         if (!!getDepositPayment.payment || !!getDepositPayment.pending) {
+          return cbk();
+        }
+
+        // Exit early when it is too late to pay or ask for the deposit
+        if (!!checkTimeout.is_late) {
           return cbk();
         }
 
@@ -645,7 +765,7 @@ module.exports = (args, cbk) => {
             if (!!args.request) {
               return findDeposit({
                 after: startHeight,
-                confirmations: args.min_confirmations || defaultConfsCount,
+                confirmations: confs,
                 network: getNetwork.network,
                 output_script: swap.output_script,
                 poll_interval_ms: pollInterval[getNetwork.network],
@@ -659,7 +779,7 @@ module.exports = (args, cbk) => {
             // Look for the HTLC output on chain
             return findConfirmedOutput({
               lnd: args.lnd,
-              min_confirmations: args.min_confirmations || defaultConfsCount,
+              min_confirmations: confs,
               output_script: swap.output_script,
               start_height: startHeight,
               timeout_ms: deadline.remaining_ms,
@@ -718,6 +838,8 @@ module.exports = (args, cbk) => {
 
       // Find the output on chain
       findOutput: [
+        'checkCosts',
+        'checkTimeout',
         'deadline',
         'getNetwork',
         'requestDetails',
@@ -725,6 +847,7 @@ module.exports = (args, cbk) => {
         'swap',
         ({deadline, getNetwork, requestDetails, startHeight, swap}, cbk) =>
       {
+        const confs = confsFor(args.min_confirmations, getNetwork.network);
         const [, key] = decompileScript(swap.output_script);
         const outputScript = swap.output_script;
         const prefix = bech32Prefixes[getNetwork.network];
@@ -737,13 +860,13 @@ module.exports = (args, cbk) => {
 
         args.emitter.emit('update', {
           waiting_for_chain_funding: address,
-          required_confirmations: args.min_confirmations || defaultConfsCount,
+          required_confirmations: confs,
         });
 
         if (!!args.request) {
           return findDeposit({
             after: startHeight,
-            confirmations: args.min_confirmations || defaultConfsCount,
+            confirmations: confs,
             network: getNetwork.network,
             output_script: outputScript,
             poll_interval_ms: pollInterval[getNetwork.network],
@@ -756,7 +879,7 @@ module.exports = (args, cbk) => {
 
         return findConfirmedOutput({
           lnd: args.lnd,
-          min_confirmations: args.min_confirmations || defaultConfsCount,
+          min_confirmations: confs,
           output_script: outputScript,
           start_height: startHeight,
           timeout_ms: deadline.remaining_ms,
@@ -794,6 +917,47 @@ module.exports = (args, cbk) => {
         }
 
         return cbk();
+      }],
+
+      // Check that there is still time to sweep before the secret is revealed
+      checkReveal: [
+        'checkOutput',
+        'deadline',
+        'getPushPayment',
+        'responseDetails',
+        ({deadline, getPushPayment, responseDetails}, cbk) =>
+      {
+        // The height is looked up again, as funding can take long to confirm
+        return getHeight({lnd: args.lnd}, (err, res) => {
+          if (!!err) {
+            return cbk(err);
+          }
+
+          // Exit early when there is time to sweep before the timeout
+          if (res.current_block_height < deadline.max_reveal_height) {
+            return cbk();
+          }
+
+          // Exit early when the secret is out, as the funds have to be swept
+          if (!!getPushPayment.is_pushed) {
+            return cbk();
+          }
+
+          const {request} = responseDetails;
+
+          const {id} = parsePaymentRequest({request});
+
+          return getPayment({id, lnd: args.lnd}, (err, res) => {
+            // Exit early when the funding was taken, which took the secret
+            if (!err && !!res.is_confirmed) {
+              return cbk();
+            }
+
+            // A secret revealed now could be used off-chain while the
+            // funds are refunded on-chain at the timeout
+            return cbk([503, 'TooLateToRevealSwapSecretBeforeTimeout']);
+          });
+        });
       }],
 
       // Generate claim transactions
@@ -964,6 +1128,7 @@ module.exports = (args, cbk) => {
 
       // Push the preimage to allow for a cooperative swap
       pushPreimage: [
+        'checkReveal',
         'emitClaims',
         'findOutput',
         'loopService',
@@ -1332,6 +1497,17 @@ module.exports = (args, cbk) => {
 
         // Look for the sweep to confirm
         subSpend.on('confirmation', ({transaction}) => {
+          const spend = isRefundSpend({
+            transaction,
+            transaction_id: findOutput.transaction_id,
+            transaction_vout: findOutput.transaction_vout,
+          });
+
+          // Exit early when the funds were taken back at the timeout
+          if (!!spend.is_refund) {
+            return done([503, 'SwapFundsRefundedAtTimeout', {transaction}]);
+          }
+
           const {outputs} = componentsOfTransaction({transaction});
 
           const outputTokens = sumOf(outputs.map(n => n.tokens));

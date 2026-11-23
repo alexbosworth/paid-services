@@ -25,6 +25,7 @@ const {getNetwork} = require('ln-sync');
 const {getPublicKey} = require('ln-service');
 const {hashForTree} = require('p2tr');
 const {idForTransaction} = require('@alexbosworth/blockchain');
+const {isPoint} = require('tiny-secp256k1');
 const {pointAdd} = require('tiny-secp256k1');
 const {pointFromScalar} = require('tiny-secp256k1');
 const {returnResult} = require('asyncjs-util');
@@ -56,6 +57,8 @@ const hexAsBase64 = hex => Buffer.from(hex, 'hex').toString('base64');
 const hexAsBuffer = hex => Buffer.from(hex, 'hex');
 const historicBlocksRange = 144 * 30;
 const isAnnex = element => element.startsWith('50');
+const isKeyHex = n => /^0[23][0-9a-f]{64}$/i.test(n);
+const isPublicKey = n => isKeyHex(n) && isPoint(hexAsBuffer(n));
 const locktimeOf = tx => componentsOfTransaction({transaction: tx}).locktime;
 const maxRefundMultiple = (r, t) => Math.min(100, ((1000 + t) / 150) / r);
 const {min} = Math;
@@ -247,6 +250,15 @@ module.exports = (args, cbk) => {
           const delta = timeout - recoveryDetails.timeout;
 
           sub.removeAllListeners();
+
+          // Exit early when the key is not a public key, as there is no
+          // swap output to make with it, and release the held funds
+          if (!isPublicKey(message.value)) {
+            return asyncEach([id, recoveryDetails.hash], (hold, cbk) => {
+              return cancelHodlInvoice({id: hold, lnd: args.lnd}, () => cbk());
+            },
+            () => cbk([400, 'ExpectedCoopPublicKeyInSwapDepositPayment']));
+          }
 
           args.emitter.emit('update', {execution_payment_held: id});
 

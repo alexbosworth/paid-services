@@ -1,6 +1,8 @@
 const {rejects} = require('node:assert/strict');
 const {test} = require('node:test');
 
+const {makeLnd} = require('mock-lnd');
+
 const method = require('./../../swaps/request_loop_out');
 
 const {keys} = Object;
@@ -34,6 +36,13 @@ const tests = [
     args: makeArgs({recovery: undefined}),
     description: 'A recovery is expected',
     error: [400, 'ExpectedRequestRecoveryToRequestLoopOut'],
+  },
+  {
+    args: makeArgs({lnd: makeLnd({})}),
+    description: 'A recovery that cannot be decoded is an error',
+    error: [400, 'ExpectedValidRecoveryToRequestLoopOut', {
+      err: new Error('ExpectedValidTlvStreamForOffToOnRecovery'),
+    }],
   },
 ];
 

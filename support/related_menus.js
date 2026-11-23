@@ -4,7 +4,7 @@ const {parseOffer} = require('invoices');
 
 const isSupportOffer = require('./is_support_offer');
 const menuPages = require('./menu_pages');
-const offerBitcoinNetwork = require('./offer_bitcoin_network');
+const {offerBitcoinNetwork} = require('./../offers');
 const offerWithPaths = require('./offer_with_paths');
 const {readServiceLabel} = require('./../service_records');
 const relatedMenuLevels = require('./related_menu_levels');

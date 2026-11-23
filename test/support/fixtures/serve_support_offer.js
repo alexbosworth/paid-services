@@ -2,7 +2,6 @@ const {mock} = require('node:test');
 
 const asyncMap = require('async/map');
 const {blindedPathFromHops} = require('bolt04');
-const {createSignedInvoiceRequest} = require('invoices');
 const {createUnsignedInvoiceRequest} = require('invoices');
 const {decodeTlvStream} = require('bolt01');
 const {encodeTlvStream} = require('bolt01');
@@ -24,6 +23,8 @@ const {path} = require('./service_support_offer');
 const {recordKeyFamily} = require('./../../../service_records/constants');
 const recordPoint = require('./../../../service_records/record_point');
 const {request} = require('./service_support_offer');
+const signExpiredRequest =
+  require('./../../offers/fixtures/sign_expired_request');
 const supportNoteFor = require('./../../../support/support_note_for_invoice');
 const {tip} = require('./service_support_offer');
 
@@ -425,14 +426,8 @@ const nested = [{offer: episode, related: [{offer: guest}, {offer: tip}]}];
 
 // Change a request for the expiring offer to be for the offer that expired,
 // like a request that was made before the offer expired
-const asExpired = encoded => createSignedInvoiceRequest({
-  encoded: encodeTlvStream({
-    records: decodeTlvStream({encoded}).records
-      .filter(n => n.type !== '240')
-      .map(n => n.type === '14' ? {type: '14', value: '67748580'} : n)
-      .map(({type, value}) => ({type, value})),
-  })
-  .encoded,
+const asExpired = encoded => signExpiredRequest({
+  encoded,
   secret: Buffer.alloc(32, 2).toString('hex'),
 })
 .encoded;

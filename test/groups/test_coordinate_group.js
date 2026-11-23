@@ -3,12 +3,18 @@ const {test} = require('node:test');
 
 const {member} = require('./fixtures/group_members');
 const requestBeforeLock = require('./fixtures/request_before_lock');
+const requestFanoutBeforeLock =
+  require('./fixtures/request_fanout_before_lock');
 const requestNonmember = require('./fixtures/request_nonmember');
 const requestOtherGroup = require('./fixtures/request_other_group');
+const requestProposal = require('./fixtures/request_proposal');
+const {serviceTypeRegisterPendingFanout} = require('./../../service_types');
 const {serviceTypeRegisterPendingOpen} = require('./../../service_types');
+const {serviceTypeRegisterSignedFanout} = require('./../../service_types');
 const {serviceTypeRegisterSignedOpen} = require('./../../service_types');
 
 const denied = [403, 'MembershipNotPresentInLockedInMembers'];
+const fanout = 'FanoutMembersAreNotLockedInToRegister';
 const pending = [503, 'GroupMembersAreNotLockedInToRegisterPendingOpen'];
 const signed = [503, 'GroupMembersAreNotLockedInToRegisterSignedOpen'];
 
@@ -49,10 +55,34 @@ const tests = [
     expected: denied,
     method: requestNonmember,
   },
+  {
+    args: {tokens: 50000},
+    description: 'A proposal with inputs that cannot fund it is refused',
+    expected: [400, 'ExpectedInputsToFundPendingGroupChannel'],
+    method: requestProposal,
+  },
+  {
+    args: {tokens: 50001},
+    description: 'A proposal that cannot pay its chain fee fails the funding',
+    expected: [503, 'FailedToAssembleFunding'],
+    method: requestProposal,
+  },
+  {
+    args: {type: serviceTypeRegisterPendingFanout},
+    description: 'A pending fanout before membership locks returns a failure',
+    expected: [503, `${fanout}PendingFanout`],
+    method: requestFanoutBeforeLock,
+  },
+  {
+    args: {type: serviceTypeRegisterSignedFanout},
+    description: 'A signed fanout before membership locks returns a failure',
+    expected: [503, `${fanout}SignedFanout`],
+    method: requestFanoutBeforeLock,
+  },
 ];
 
 tests.forEach(({args, description, expected, method}) => {
-  test(description, () => {
-    deepStrictEqual(method(args), expected, 'Got expected result');
+  test(description, async () => {
+    deepStrictEqual(await method(args), expected, 'Got expected result');
   });
 });

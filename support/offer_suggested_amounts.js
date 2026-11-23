@@ -1,9 +1,9 @@
 const {parseOffer} = require('invoices');
 
-const callOrThrow = require('./call_or_throw');
+const {callOrThrow} = require('./../offers');
 const {decodeRecords} = require('./../service_records');
 const decodeSuggestedAmounts = require('./decode_suggested_amounts');
-const offerBitcoinNetwork = require('./offer_bitcoin_network');
+const {offerBitcoinNetwork} = require('./../offers');
 const {typeOfferSuggestedAmounts} = require('./constants');
 
 /** Get the suggested amounts of an offer

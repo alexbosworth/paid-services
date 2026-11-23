@@ -1,0 +1,4 @@
+{
+  "defaultSendMtokens": "1000",
+  "pathfindingTimeoutMs": 60000
+}

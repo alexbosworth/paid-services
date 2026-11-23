@@ -126,7 +126,7 @@ module.exports = ({code, count, lnd, logger}, cbk) => {
 
         logger.info({joining: join([members, coordinatedBy, size, rate])});
 
-        const requiredFunding = getDetails.funding * count;
+        const requiredFunding = getDetails.capacity * count;
 
         // Check to make sure that there are on chain funds for this group
         if (getBalance.chain_balance < requiredFunding) {

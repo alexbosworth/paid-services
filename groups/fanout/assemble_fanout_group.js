@@ -85,6 +85,11 @@ module.exports = args => {
   const errored = err => {
     coordinator.events.removeAllListeners();
 
+    // Exit early when nothing listens for errors, as after a first error
+    if (!emitter.listenerCount('error')) {
+      return;
+    }
+
     return emitter.emit('error', err);
   };
 

@@ -1,5 +1,28 @@
 # Versions
 
+## Version 11.2.0
+
+- `buyTradeSecret`: Add method to buy the secret of a trade offer
+- `completeOffToOnSwap`: Add `max_deposit` and `max_swap_fee` to limit what
+    is paid for a swap
+- `createTradeOffer`: Add method to create a BOLT 12 offer that sells secrets
+- `getOfferInvoice`: Add `convert_fiat` to pay offers priced in a currency,
+    and `records` to add records to invoice requests
+- `getOfferInvoice`: Add `is_large` to send the invoice request in a large
+    onion message, so that a larger invoice can be sent back
+- `getTradeSale`: Add method to confirm a sale of a trade from its preimage
+- `getTradeSecrets`: Add method to list the secrets of a trade, which sold,
+    and the payer notes of buyers that they were sent to
+- `joinGroupChannel`: Add `max_capacity` to limit the size of group channels
+- `openTradeSecret`: Add method to open the secret of a paid trade invoice
+- `servicePaidRequests`: Limit the requests served at once and in an hour,
+    with `PAID_SERVICES_MAX_REQUESTS_PER_HOUR` to change the hourly limit,
+    and keep 5 tokens of each request
+- `serviceTradeOffer`: Add method to sell each secret of a trade offer once,
+    and give secrets sold to regular buyers to `deliver`, with their bLIP 42
+    payer offer or payer note
+- `updateTradeSecrets`: Add method to change the secrets of a trade offer
+
 ## Version 11.1.0
 
 - `completeOffToOnSwap`: Add `unilateral_claims` event to back up claims

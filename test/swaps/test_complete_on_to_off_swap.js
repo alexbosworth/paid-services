@@ -57,11 +57,12 @@ const makeRequest = ({id, mtokens}) => {
 
 // Complete a swap that is encrypted to the node, when held funds come in on a
 // channel, and get the held invoices that are canceled and the error that the
-// swap fails with, which is a funding error when the funds are accepted
+// swap fails with, which is a funding error when the funds are accepted. The
+// requester gives a cooperative public key with its deposit
 const completeSwap = async args => {
   const canceled = [];
-  const claimCoopPublicKey = publicKey(3);
-  const coopKeyHash = sha256(publicKey(3));
+  const claimCoopPublicKey = args.coop_public_key || publicKey(3);
+  const coopKeyHash = sha256(claimCoopPublicKey);
   const depositId = sha256(bufferAsHex(key(5)));
   const peer = publicKey(7);
   const stream = new EventEmitter();
@@ -170,6 +171,14 @@ const tests = [
     expected: {
       canceled: [],
       error: [503, 'UnexpectedErrorFundingTransaction', {err: fundingError}],
+    },
+  },
+  {
+    args: {channel: '1x2x3', coop_public_key: `02${'ff'.repeat(32)}`},
+    description: 'A requester key that is not a point ends the swap',
+    expected: {
+      canceled: ['deposit', 'swap'],
+      error: [400, 'ExpectedCoopPublicKeyInSwapDepositPayment'],
     },
   },
 ];

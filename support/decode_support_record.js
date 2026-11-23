@@ -1,10 +1,10 @@
 const {parseOffer} = require('invoices');
 
-const callOrThrow = require('./call_or_throw');
+const {callOrThrow} = require('./../offers');
 const {decodeRecords} = require('./../service_records');
-const decodeSafeNumber = require('./decode_safe_number');
+const {decodeSafeNumber} = require('./../service_records');
 const {decodeServiceRecord} = require('./../service_records');
-const hasUnknownEvenRecord = require('./has_unknown_even_record');
+const {hasUnknownEvenRecord} = require('./../offers');
 const {hexAsList} = require('./../service_records');
 const {knownRecordTypes} = require('./known_record_types');
 const {maxKeyIndex} = require('./constants');

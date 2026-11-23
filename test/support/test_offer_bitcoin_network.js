@@ -9,7 +9,7 @@ const {parseOffer} = require('invoices');
 const {addServiceLabel} = require('./../../service_records');
 const {decodeRecords} = require('./../../service_records');
 const isSupportOffer = require('./../../support/is_support_offer');
-const method = require('./../../support/offer_bitcoin_network');
+const method = require('./../../offers/offer_bitcoin_network');
 
 const issuer = '031b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f';
 const networks = ['bitcoin', 'regtest', 'signet', 'testnet', 'testnet4'];

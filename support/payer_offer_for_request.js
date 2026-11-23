@@ -3,7 +3,7 @@ const {verifySchnorr} = require('tiny-secp256k1');
 
 const {decodeRecords} = require('./../service_records');
 const knownTypes = require('./payer_offer_types');
-const offerBitcoinNetwork = require('./offer_bitcoin_network');
+const {offerBitcoinNetwork} = require('./../offers');
 const payerOfferSigner = require('./payer_offer_signer');
 const signaturePreimage = require('./payer_offer_signature_preimage');
 const {truncatedAsNumber} = require('./../service_records');
