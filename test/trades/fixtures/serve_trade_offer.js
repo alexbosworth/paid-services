@@ -39,6 +39,7 @@ const elapsedMs = start => msNow() - start;
 const hexAsBuffer = hex => Buffer.from(hex, 'hex');
 const identity = '031b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f';
 const inMs = ms => new Date(Date.now() + ms).toISOString();
+const isFunction = n => typeof n === 'function';
 const isLoopBusy = () => process.getActiveResourcesInfo().some(isWaiting);
 const isWaiting = type => type === 'Immediate' || type === 'Timeout';
 const issuer = '0362c0a046dacce86ddd0343c6d3c7c79c2208ba0d9c9cf24a6d046d21d21f90f7';
@@ -336,6 +337,22 @@ const withHoldInvoices = ({cancels, invoices, lnd, lookups}) => {
 
     const invoice = invoices.find(n => n.id === id);
 
+    const isHeld = !!invoice && invoice.state === 'ACCEPTED';
+
+    // Another service of the trade can settle a held payment first
+    if (isHeld && !!(cancels || {}).is_settled_first) {
+      invoice.settle_date = Math.floor(Date.now() / 1e3);
+      invoice.state = 'SETTLED';
+    }
+
+    // Another service of the trade can cancel a held payment first, and it
+    // can have sold the secret on an invoice of its own
+    if (isHeld && !!cancels.canceled_first) {
+      invoice.state = 'CANCELED';
+
+      (cancels.canceled_first.sold || []).forEach(n => invoices.push(n));
+    }
+
     // Only a held payment can be settled
     if (!invoice || invoice.state !== 'ACCEPTED') {
       return cbk({details: 'unable to settle invoice'});
@@ -493,10 +510,14 @@ const openSent = ({invoice, invoices}) => {
 
   {
     [cancel_failures]: <Failed Invoice Cancels Before LND Cancels Number>
+    [canceled_first]: {
+      [sold]: [<Settled Hold Invoice of Another Service of the Trade Object>]
+    }
     [convert_fiat]: <Convert Fiat Function>
     [deliver]: <Deliver Secret Function>
     [get_payment_paths]: <Get Payment Paths Function>
     [invoices]: [<Hold Invoice Made Before Object>]
+    [is_settled_first]: <Another Service Settles Held Payments First Bool>
     [is_note_acceptable]: <Payer Note Is Acceptable Function>
     [is_missing]: <LND Does Not Find Invoices That Are Looked Up Bool>
     [lookup_failures]: <Failed Invoice Lookups Before LND Answers Number>
@@ -509,6 +530,7 @@ const openSent = ({invoice, invoices}) => {
       [dropped]: [<Fail Stream of Invoice Index Number>]
       [held]: [<Hold Payment on Invoice Index Number>]
       [held_quietly]: [<Hold Payment Without Telling Invoice Index Number>]
+      [made]: [<Hold Invoice Made By Another Service of the Trade Object>]
       [received]: [<Received Onion Message Object>]
       [told]: [<Tell Streams About Invoice Index Again Number>]
       [wait_ms]: <Wait Before the Step Milliseconds Number>
@@ -548,7 +570,11 @@ const serve = async args => {
   };
 
   // Cancels of invoices can fail a number of times
-  const cancels = {failures: args.cancel_failures || 0};
+  const cancels = {
+    canceled_first: args.canceled_first,
+    failures: args.cancel_failures || 0,
+    is_settled_first: args.is_settled_first,
+  };
 
   const {drop, hold, lnd, tell} = makeTestLnd({cancels, invoices, lookups});
 
@@ -632,6 +658,12 @@ const serve = async args => {
     if (!!step.wait_ms) {
       await delay(step.wait_ms);
     }
+
+    // Another service of the trade can make invoices of its own in LND
+    // Such an invoice can depend on the ids of the invoices made so far
+    (step.made || []).forEach(n => {
+      return invoices.push(isFunction(n) ? n(invoices.map(i => i.id)) : n);
+    });
 
     // Streams of invoices can be lost, with payments held while they are
     drop({dropped: step.dropped || [], held: step.held_quietly || []});

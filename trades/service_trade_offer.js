@@ -91,6 +91,7 @@ const takenMessage = 'TradeSecretUnavailable';
 const tooLarge = {is_too_large: true, message: 'InvoiceTooLarge'};
 const tooLongNoteMessage = 'PayerNoteTooLong';
 const tradeField = typeInvoiceRequestTradeSecret;
+const uniq = items => Array.from(new Set(items));
 const willExpire = n => !n.is_sold && !!n.expires_at && !isPast(n.expires_at);
 
 /** Service requests to buy the secrets of a trade offer, each by one buyer
@@ -103,9 +104,11 @@ const willExpire = n => !n.is_sold && !!n.expires_at && !isPast(n.expires_at);
   Each request is sent an invoice of its own, which expires in an hour, or
   in 30 minutes for a price in a currency, which needs `convert_fiat`. The
   first payment that is held for a secret buys it, and the other invoices
-  for the secret are canceled. Secrets sold before, and payments held while
-  the service was stopped, are known again when the service starts. A
-  secret with an expiry is not sold once it has expired.
+  for the secret are canceled, also those of another service of the trade,
+  so that a secret is sold once when two services run at once. Secrets sold
+  before, and payments held while the service was stopped, are known again
+  when the service starts. A secret with an expiry is not sold once it has
+  expired.
 
   Once every secret is sold or expired, `sold` is emitted, and requests are
   sent the invoice error `TradeSold` until the service is stopped.
@@ -605,6 +608,14 @@ module.exports = args => {
     return attempt(firstDeliverDelayMs);
   };
 
+  // The payment preimage of an invoice of the trade
+  const preimageOf = ({nonce}) => tradeInvoicePreimage({
+    nonce,
+    key: state.key,
+    service_id: state.service_id,
+  })
+  .preimage;
+
   // Sell a secret to the payment that is held on an invoice for it
   const sell = ({id, mtokens}) => {
     const invoice = invoices.get(id);
@@ -633,7 +644,7 @@ module.exports = args => {
 
     secret.sale_id = id;
 
-    // The other invoices for the secret are canceled
+    // The other invoices for the secret that this service made
     const others = [];
 
     invoices.forEach((n, otherId) => {
@@ -646,53 +657,208 @@ module.exports = args => {
     });
 
     return asyncAuto({
-      // Cancel the other invoices first, so that their payments fail back
-      // before the sale settles, and nothing settles when one stays open
-      cancelOthers: cbk => asyncEach(others, (other, cbk) => {
-        // A cancel that fails is tried again, waiting longer each time
+      // Find the invoices for the secret in LND, as another service of the
+      // trade, like one that was not stopped when the secrets of the trade
+      // were changed, can have made invoices for the secret
+      findRivals: cbk => {
+        // A lookup that fails is tried again, waiting longer each time
         return asyncRetry(cancelRetry, cbk => {
-          return cancelHodlInvoice({id: other, lnd: args.lnd}, err => {
-            // Exit early when LND no longer has the invoice to be paid
-            if (!err || isGone(err)) {
-              return cbk();
-            }
-
-            return cbk(err);
-          });
+          return findTradeInvoices({
+            created_at: state.created_at,
+            key: state.key,
+            lnd: args.lnd,
+            service_id: state.service_id,
+          },
+          cbk);
         },
-        err => {
+        (err, res) => {
           if (!!err) {
-            return cbk([503, 'FailedToCancelTradeInvoice', {err, id: other}]);
+            return cbk([503, 'FailedToFindInvoicesOfTradeSecret', {err, id}]);
           }
 
-          return cbk();
+          return cbk(null, res.invoices.filter(n => {
+            return n.id !== id && n.secret_id === invoice.secret_id;
+          }));
         });
       },
-      cbk),
+
+      // The sale of the secret on another invoice, when there is one, the
+      // invoice to settle, and the other invoices for the secret that can
+      // still be paid
+      rivals: ['findRivals', ({findRivals}, cbk) => {
+        const open = findRivals.filter(n => !n.is_canceled && !n.is_confirmed);
+        const sale = findRivals.find(n => n.is_confirmed) || {};
+
+        // Payments held on other invoices of this service are canceled, as
+        // the first payment that this service is told of is the one it sells
+        const held = open
+          .filter(n => n.is_held && !invoices.has(n.id))
+          .map(n => n.id);
+
+        // When payments are held on invoices of more than one service of the
+        // trade, every service settles the same one, the first by its id,
+        // so that the services do not cancel the payments of each other
+        const [first] = held.concat(id).sort();
+
+        const [winner] = open.filter(n => n.id === first);
+
+        const ids = open.map(n => n.id).concat(others).concat(id);
+
+        try {
+          return cbk(null, {
+            open: uniq(ids).filter(n => n !== first),
+            preimage: !winner ? invoice.preimage : preimageOf(winner),
+            sale_id: sale.id,
+            settle_id: first,
+          });
+        } catch (err) {
+          return cbk([503, 'FailedToDeriveTradeInvoicePreimage', {err, id}]);
+        }
+      }],
+
+      // Cancel the other invoices first, so that their payments fail back
+      // before the sale settles, and nothing settles when one stays open.
+      // An invoice that is canceled can never settle, so when two services
+      // sell the secret at once, at most one of their invoices settles
+      cancelOthers: ['rivals', ({rivals}, cbk) => {
+        // Exit early when the secret was sold on another invoice
+        if (!!rivals.sale_id) {
+          return cbk();
+        }
+
+        return asyncEach(rivals.open, (other, cbk) => {
+          // A cancel that fails is tried again, waiting longer each time
+          return asyncRetry(cancelRetry, cbk => {
+            return cancelHodlInvoice({id: other, lnd: args.lnd}, err => {
+              // Exit early when LND no longer has the invoice to be paid
+              if (!err || isGone(err)) {
+                return cbk();
+              }
+
+              return cbk(err);
+            });
+          },
+          err => {
+            if (!!err) {
+              const failure = {err, id: other};
+
+              return cbk([503, 'FailedToCancelTradeInvoice', failure]);
+            }
+
+            return cbk();
+          });
+        },
+        cbk);
+      }],
 
       // Settle the held payment
-      settle: ['cancelOthers', ({}, cbk) => {
+      settle: ['cancelOthers', 'rivals', ({rivals}, cbk) => {
+        // Exit early when the secret was sold on another invoice
+        if (!!rivals.sale_id) {
+          return cbk();
+        }
+
         return asyncRetry(settleRetryTimes, cbk => {
           return settleHodlInvoice({
             lnd: args.lnd,
-            secret: invoice.preimage,
+            secret: rivals.preimage,
           },
           cbk);
         },
         err => {
-          if (!!err) {
-            return cbk([503, 'FailedToSettleTradePayment', {err, id}]);
+          // Exit early when the held payment was settled
+          if (!err) {
+            return cbk(null, {});
           }
 
-          return cbk();
+          const settled = rivals.settle_id;
+
+          return getInvoice({id: settled, lnd: args.lnd}, (lookupErr, res) => {
+            // Another service of the trade that watches the invoice can have
+            // settled the payment first, and then the secret was sold
+            if (!lookupErr && !!res.is_confirmed) {
+              return cbk(null, {});
+            }
+
+            // Another service of the trade can have canceled the invoice,
+            // when it did not see the payment that was held on it
+            if (!lookupErr && !!res.is_canceled) {
+              return cbk(null, {is_lost: true});
+            }
+
+            return cbk([503, 'FailedToSettleTradePayment', {err, id}]);
+          });
+        });
+      }],
+
+      // Find out if the secret was sold on another invoice, when the
+      // payment to settle was canceled by another service of the trade
+      recover: ['settle', ({settle}, cbk) => {
+        // Exit early when the payment was settled, or the secret was sold
+        if (!settle || !settle.is_lost) {
+          return cbk(null, {});
+        }
+
+        return asyncRetry(cancelRetry, cbk => {
+          return findTradeInvoices({
+            created_at: state.created_at,
+            key: state.key,
+            lnd: args.lnd,
+            service_id: state.service_id,
+          },
+          cbk);
+        },
+        (err, res) => {
+          if (!!err) {
+            return cbk([503, 'FailedToFindInvoicesOfTradeSecret', {err, id}]);
+          }
+
+          const [sale] = res.invoices.filter(n => {
+            return n.is_confirmed && n.secret_id === invoice.secret_id;
+          });
+
+          return cbk(null, {sale_id: !sale ? undefined : sale.id});
         });
       }],
     },
-    err => {
+    (err, res) => {
       // Exit early when the sale failed: the service stops, and a payment
       // that is still held is sold when the service is started again
       if (!!err) {
         return failed(err);
+      }
+
+      const isLost = !!res.settle && !!res.settle.is_lost;
+      const settled = res.rivals.settle_id;
+
+      // The payment of another service was settled when it was the first
+      const elsewhere = settled !== id && !isLost ? settled : undefined;
+
+      const saleId = res.rivals.sale_id || res.recover.sale_id || elsewhere;
+
+      // Exit early when the secret was sold on another invoice: the payment
+      // that is held is failed back, and the secret is not sold again
+      if (!!saleId) {
+        secret.is_sold = true;
+        secret.sale_id = saleId;
+
+        cancel([id], () => {});
+
+        return noteWhenSold();
+      }
+
+      // Exit early when another service of the trade canceled the payment
+      // and nothing was sold: the payment failed back to the buyer, and the
+      // secret is for sale again
+      if (isLost) {
+        secret.sale_id = undefined;
+
+        invoice.sub.removeAllListeners();
+        release(id);
+
+        const lost = [503, 'TradePaymentCanceledByAnotherService', {id}];
+
+        return emit('error', lost);
       }
 
       secret.is_sold = true;
@@ -969,6 +1135,7 @@ module.exports = args => {
           max: decode.max_requests_per_hour || defaultMaxRequestsPerHour,
           ms: requestsWindowMs,
         }),
+        created_at: decode.created_at,
         key: getRecordKey.key,
         key_index: decode.key_index,
         offer: decode.offer,

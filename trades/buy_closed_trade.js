@@ -12,61 +12,55 @@ const {returnResult} = require('asyncjs-util');
 const buyPreimage = require('./buy_preimage');
 const decodeTrade = require('./decode_trade');
 const decryptTradeSecret = require('./decrypt_trade_secret');
-const findTrade = require('./find_trade');
+const shownText = require('./shown_text');
 
 const hexAsUtf8 = hex => Buffer.from(hex, 'hex').toString();
 const {isArray} = Array;
 const isHexPreimage = n => !!n && /^[0-9A-F]{64}$/i.test(n);
 const tokensAsBigUnit = tokens => (tokens / 1e8).toFixed(8);
 
-/** Manage an individual trade
+/** Buy the secret of a closed trade, or manage a closed trade that is sold
 
   {
     ask: <Ask Function>
     lnd: <Authenticated LND API Object>
     logger: <Winston Logger Object>
+    trade: <Hex Encoded Trade String>
   }
 
   @returns via cbk or Promise
 */
-module.exports = ({ask, lnd, logger}, cbk) => {
+module.exports = ({ask, lnd, logger, trade}, cbk) => {
   return new Promise((resolve, reject) => {
     return asyncAuto({
       // Check arguments
       validate: cbk => {
         if (!ask) {
-          return cbk([400, 'ExpectedAskFunctionToManageTrade']);
+          return cbk([400, 'ExpectedAskFunctionToBuyClosedTrade']);
         }
 
         if (!lnd) {
-          return cbk([400, 'ExpectedAuthenticatedLndToManageTrade']);
+          return cbk([400, 'ExpectedAuthenticatedLndToBuyClosedTrade']);
         }
 
         if (!logger) {
-          return cbk([400, 'ExpectedWinstonLoggerToManageTrade']);
+          return cbk([400, 'ExpectedWinstonLoggerToBuyClosedTrade']);
+        }
+
+        if (!trade) {
+          return cbk([400, 'ExpectedEncodedTradeToBuyClosedTrade']);
         }
 
         return cbk();
       },
 
-      // Get the trade data to decode it
-      askForTrade: ['validate', ({}, cbk) => {
-        return ask({
-          name: 'trade',
-          message: 'Enter encoded trade',
-          type: 'input',
-          validate: input => !!input,
-        },
-        res => cbk(null, res));
-      }],
-
       // Derive the self public key
       getIdentity: ['validate', ({}, cbk) => getIdentity({lnd}, cbk)],
 
       // Decode the trade data
-      decodeDetails: ['askForTrade', asyncify(({askForTrade}) => {
+      decodeDetails: ['validate', asyncify(({}) => {
         try {
-          const details = decodeTrade({trade: askForTrade.trade});
+          const details = decodeTrade({trade});
 
           return details;
         } catch (err) {
@@ -74,37 +68,24 @@ module.exports = ({ask, lnd, logger}, cbk) => {
         }
       })],
 
-      // Get details about an open ended trade
-      findTrade: [
-        'decodeDetails',
-        'getIdentity',
-        ({decodeDetails, getIdentity}, cbk) =>
-      {
-        // Exit early when there is a known trade
-        if (!!decodeDetails.secret) {
-          return cbk(null, {
-            auth: decodeDetails.secret.auth,
-            payload: decodeDetails.secret.payload,
-            request: decodeDetails.secret.request,
-          });
+      // The encrypted secret of the trade and the request to pay for it
+      details: ['decodeDetails', ({decodeDetails}, cbk) => {
+        // A trade that is not closed is sold as a trade offer
+        if (!decodeDetails.secret) {
+          return cbk([400, 'ExpectedClosedTradeOrTradeOfferToBuy']);
         }
 
-        // Get the trade details interactively
-        return findTrade({
-          ask,
-          lnd,
-          logger,
-          id: decodeDetails.connect.id,
-          identity: getIdentity.public_key,
-          nodes: decodeDetails.connect.nodes,
-        },
-        cbk);
+        return cbk(null, {
+          auth: decodeDetails.secret.auth,
+          payload: decodeDetails.secret.payload,
+          request: decodeDetails.secret.request,
+        });
       }],
 
       // Parse the trade payment request
-      requestDetails: ['findTrade', asyncify(({findTrade}) => {
+      requestDetails: ['details', asyncify(({details}) => {
         try {
-          return parsePaymentRequest({request: findTrade.request});
+          return parsePaymentRequest({request: details.request});
         } catch (err) {
           throw [400, err.message];
         }
@@ -210,11 +191,11 @@ module.exports = ({ask, lnd, logger}, cbk) => {
 
       // Select a purchase option for the trade
       selectPurchaseAction: [
-        'findTrade',
+        'details',
         'getPurchase',
         'getRequest',
         'requestDetails',
-        ({findTrade, getPurchase, getRequest, requestDetails}, cbk) =>
+        ({details, getPurchase, getRequest, requestDetails}, cbk) =>
       {
         // Exit early when the trade was already purchased
         if (!!getPurchase.value && !!getPurchase.value.is_confirmed) {
@@ -226,11 +207,10 @@ module.exports = ({ask, lnd, logger}, cbk) => {
           return cbk();
         }
 
-        logger.info({trade: findTrade.trade});
-
         logger.info({
-          request: findTrade.request,
-          purchase: requestDetails.description,
+          request: details.request,
+          // The description is written by the seller
+          purchase: shownText({text: requestDetails.description}).text,
           price: tokensAsBigUnit(requestDetails.tokens),
           to: requestDetails.destination,
         });
@@ -285,9 +265,9 @@ module.exports = ({ask, lnd, logger}, cbk) => {
 
       // Pay and get the preimage through paying for it
       payForPreimage: [
-        'findTrade',
+        'details',
         'selectPurchaseAction',
-        ({findTrade, selectPurchaseAction}, cbk) =>
+        ({details, selectPurchaseAction}, cbk) =>
       {
         // Exit early when this is an offer
         if (!selectPurchaseAction) {
@@ -299,7 +279,7 @@ module.exports = ({ask, lnd, logger}, cbk) => {
           return cbk();
         }
 
-        const {request} = findTrade;
+        const {request} = details;
 
         return asyncRetry({
           errorFilter: err => !!isArray(err) && err.slice().shift() >= 500,
@@ -310,14 +290,14 @@ module.exports = ({ask, lnd, logger}, cbk) => {
       // Use the preimage to decrypt the trade secret
       decryptSecret: [
         'askForPreimage',
-        'findTrade',
+        'details',
         'getPurchase',
         'payForPreimage',
         'requestDetails',
         'selectPurchaseAction',
         ({
           askForPreimage,
-          findTrade,
+          details,
           getPurchase,
           payForPreimage,
           requestDetails,
@@ -348,7 +328,7 @@ module.exports = ({ask, lnd, logger}, cbk) => {
 
         const paid = payForPreimage || askForPreimage || payment;
 
-        const {auth, payload} = findTrade;
+        const {auth, payload} = details;
 
         return decryptTradeSecret({
           auth,
@@ -371,7 +351,10 @@ module.exports = ({ask, lnd, logger}, cbk) => {
           return cbk();
         }
 
-        logger.info({secret_purchased: hexAsUtf8(decryptSecret.plain)});
+        // The secret is written by the seller
+        const secret = shownText({text: hexAsUtf8(decryptSecret.plain)}).text;
+
+        logger.info({secret_purchased: secret});
 
         return cbk();
       }],

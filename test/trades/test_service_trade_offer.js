@@ -20,6 +20,7 @@ const signExpiredRequest =
 const tradeInvoicePreimage = require('./../../trades/trade_invoice_preimage');
 const tradeSecretId = require('./../../trades/trade_secret_id');
 
+const asNonce = n => Buffer.alloc(16, n + 16).toString('hex');
 const codeA = 'https://t.me/+AAAAAAAAAAAAAAAA';
 const codeB = 'https://t.me/+BBBBBBBBBBBBBBBB';
 const codeC = 'https://t.me/+CCCCCCCCCCCCCCCC';
@@ -34,6 +35,7 @@ const nonce = '0a'.repeat(16);
 const offer = makeOffer({});
 const payerOffer = makePayerOffer({});
 const priced = makeOffer({amount: '100', currency: 'USD'});
+const rivalNonces = Array.from({length: 64}, (_, i) => asNonce(i));
 const sha256 = hex => createHash('sha256').update(hexAsBuffer(hex));
 
 // A request from a payer of a secret number, as received on the offer path
@@ -158,6 +160,31 @@ const madeBefore = (state, text, payerOffer, settleDate, contact, note) => ({
   settle_date: settleDate,
   value_msat: '1000',
 });
+
+// Hold invoices of another service of the trade with payments held, each
+// with a nonce and so an id of its own
+const rivals = rivalNonces.map(rivalNonce => {
+  const derived = tradeInvoicePreimage({
+    key: recordKey,
+    nonce: rivalNonce,
+    service_id: serviceId,
+  });
+
+  return {
+    ...madeBefore('ACCEPTED'),
+    id: sha256(derived.preimage).digest('hex'),
+    memo: `trade-secret:${serviceId}:${rivalNonce}:${idOf(secret)}`,
+  };
+});
+
+// A payment held by another service of the trade, on an invoice with an id
+// that sorts before, or after, the ids of the invoices made so far
+const rival = isFirst => ids => {
+  const [made] = rivals.filter(n => ids.every(id => (n.id < id) === isFirst));
+
+  // The invoice is a copy, as LND changes the state of its invoices
+  return {...made};
+};
 
 // What a service does when it starts and gets no messages
 const idle = {
@@ -1049,6 +1076,118 @@ const tests = [
       settled: [[2, asKey(4)]],
       sold_mtokens: ['1000'],
       sold_secrets: [codeA],
+    },
+  },
+  {
+    args: {
+      offer,
+      steps: [
+        {received: [from(2)]},
+        {made: [madeBefore('SETTLED', secret, undefined, nowSeconds())]},
+        {held: [0]},
+        {received: [from(3)]},
+      ],
+    },
+    description: 'A secret that another service sold is not sold again',
+    expected: {
+      ...idle,
+      invoice_errors: [[undefined, 'TradeSold']],
+      invoices: ['CANCELED', 'SETTLED'],
+      secrets: [secret],
+      sent: [sent(0)],
+      sold: 1,
+    },
+  },
+  {
+    args: {
+      offer,
+      steps: [
+        {received: [from(2)]},
+        {made: [rival(false)]},
+        {held: [0]},
+      ],
+    },
+    description: 'A payment held by another service is canceled before a sale',
+    expected: {
+      ...idle,
+      invoices: ['SETTLED', 'CANCELED'],
+      secrets: [secret],
+      sent: [sent(0)],
+      settled: [[0, asKey(2)]],
+      sold: 1,
+      sold_mtokens: ['1000'],
+      sold_secrets: [secret],
+    },
+  },
+  {
+    args: {
+      offer,
+      steps: [
+        {received: [from(2)]},
+        {made: [rival(true)]},
+        {held: [0]},
+        {received: [from(3)]},
+      ],
+    },
+    description: 'Of two payments held at once, the first by id is settled',
+    expected: {
+      ...idle,
+      invoice_errors: [[undefined, 'TradeSold']],
+      invoices: ['CANCELED', 'SETTLED'],
+      secrets: [secret],
+      sent: [sent(0)],
+      sold: 1,
+    },
+  },
+  {
+    args: {
+      offer,
+      canceled_first: {},
+      steps: [{received: [from(2)]}, {held: [0]}, {received: [from(3)]}],
+    },
+    description: 'A payment that another service canceled is not a sale',
+    expected: {
+      ...idle,
+      errors: [[503, 'TradePaymentCanceledByAnotherService']],
+      invoices: ['CANCELED', 'OPEN'],
+      secrets: [secret, secret],
+      sent: [sent(0), sent(1)],
+    },
+  },
+  {
+    args: {
+      offer,
+      canceled_first: {
+        sold: [madeBefore('SETTLED', secret, undefined, nowSeconds())],
+      },
+      steps: [{received: [from(2)]}, {held: [0]}, {received: [from(3)]}],
+    },
+    description: 'A canceled payment is not sold when the secret sold',
+    expected: {
+      ...idle,
+      invoice_errors: [[undefined, 'TradeSold']],
+      invoices: ['CANCELED', 'SETTLED'],
+      secrets: [secret],
+      sent: [sent(0)],
+      sold: 1,
+    },
+  },
+  {
+    args: {
+      offer,
+      is_settled_first: true,
+      steps: [{received: [from(2)]}, {held: [0]}],
+    },
+    description: 'A payment that another service settled first is a sale',
+    expected: {
+      ...idle,
+      invoices: ['SETTLED'],
+      secrets: [secret],
+      sent: [sent(0)],
+      settled: [[0, asKey(2)]],
+      sold: 1,
+      sold_mtokens: ['1000'],
+      sold_secrets: [secret],
     },
   },
   {

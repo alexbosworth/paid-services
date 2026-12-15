@@ -1,4 +1,5 @@
 {
+  "defaultMaxLargeRepliesPerHour": 20,
   "defaultMaxRequestsPerHour": 1000,
   "defaultMaxUnpaidInvoicesPerHour": 100,
   "defaultMenuTimeoutMs": 30000,

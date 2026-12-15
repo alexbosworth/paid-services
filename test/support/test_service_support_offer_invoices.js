@@ -24,10 +24,16 @@ const {serve} = require('./fixtures/serve_support_offer');
 const {zeroAmount} = require('./fixtures/serve_support_offer');
 
 const addInvoiceFailure = [503, 'FailedToCreateInvoiceForSupporter'];
+const firstPayer = 3;
 const identity = '031b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f';
 const listenerFailed = [500, 'UnexpectedErrorInListener'];
+const maxLargeReplies = 20;
+const payers = Array.from({length: 21}, (_, i) => i + firstPayer);
 const peer = '02989c0b76cb563971fdc9bef31ec06c3560f3249d6ee9e5d83c57625596e05f6f';
 const signingFailed = 'UnexpectedErrorWhenSigningBytes';
+
+const enlarged = payers.slice(Number(), maxLargeReplies);
+const [lastPayer] = payers.slice(-1);
 
 const tests = [
   {
@@ -156,12 +162,49 @@ const tests = [
     description: 'The payer offer is named when the invoice fits without it',
     expected: {
       ...idle,
-      invoice_errors: [
-        ['2000805807', 'PayerOfferTooLarge', asKey(2)],
-        [undefined, 'InvoiceTooLarge', asKey(3)],
-      ],
+      invoice_errors: [['2000805807', 'PayerOfferTooLarge', asKey(2)]],
       invoices: 2,
-      replies: [1366, 1366],
+      replies: [1366, 32834],
+      sent: [{...sentInvoice, id: invoiceId(2), payer_id: asKey(3)}],
+      signatures: 2,
+    },
+  },
+  {
+    args: {
+      is_paying: true,
+      steps: [{
+        received: payers.map(payer => {
+          return makeReceived(makeRequest({payer, records: [payerNote(800)]}));
+        }),
+      }],
+    },
+    description: 'A limited number of regular requests get a large reply',
+    expected: {
+      ...idle,
+      invoice_errors: [[undefined, 'InvoiceTooLarge', asKey(lastPayer)]],
+      invoices: payers.length,
+      replies: enlarged.map(() => 32834).concat([1366]),
+      sent: enlarged.map((payer, i) => ({
+        ...sentInvoice,
+        id: invoiceId(i + 1),
+        payer_id: asKey(payer),
+      })),
+      signatures: payers.length,
+    },
+  },
+  {
+    args: {
+      steps: [{
+        received: [
+          makeReceived(makeRequest({records: [payerNote(400)]}), 9),
+        ],
+      }],
+    },
+    description: 'A request with a long reply path does not get a large reply',
+    expected: {
+      ...idle,
+      invoice_errors: [[undefined, 'InvoiceTooLarge', asKey(2)]],
+      replies: [1366],
     },
   },
   {

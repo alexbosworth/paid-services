@@ -14,9 +14,10 @@ const tradeRecord = {type: typeInvoiceRequestTradeSecret, value: String()};
 
   {
     [bip353_name]: <BIP 353 Human Readable Name Offer Was Found With String>
+    [confirm]: <Confirm Payment Function> ({fee_mtokens, mtokens}, cbk) => {}
     [convert_fiat]: <Convert Fiat Function> ({amount, currency}, cbk) => {}
     lnd: <Authenticated LND API Object>
-    max_fee_mtokens: <Maximum Routing Fee Millitokens String>
+    [max_fee_mtokens]: <Maximum Routing Fee Millitokens String>
     [mtokens]: <Millitokens to Pay String>
     offer: <BOLT 12 Trade Offer String>
     [save_invoice]: <Save Invoice Function> ({id, invoice}, cbk) => {}
@@ -87,6 +88,7 @@ module.exports = (args, cbk) => {
       // Pay the invoice once it is kept
       pay: ['getInvoice', 'save', 'sealed', ({getInvoice}, cbk) => {
         return payOfferInvoice({
+          confirm: args.confirm,
           invoice: getInvoice.invoice,
           lnd: args.lnd,
           max_fee_mtokens: args.max_fee_mtokens,

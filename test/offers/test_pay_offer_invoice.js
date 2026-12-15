@@ -1,12 +1,29 @@
-const {rejects} = require('node:assert/strict');
+const {deepStrictEqual, rejects} = require('node:assert/strict');
+const {mock} = require('node:test');
 const {test} = require('node:test');
 
 const {blindedPathFromHops} = require('bolt04');
 const {createOffer} = require('invoices');
+const lnService = require('ln-service');
 const {makeLnd} = require('mock-lnd');
 
 const makeInvoice = require('./fixtures/make_invoice');
 const makeRequest = require('./fixtures/make_request');
+
+// The routes that were paid over
+const payments = [];
+
+// A route is found for an invoice, and paying over a route succeeds
+mock.method(lnService, 'payViaRoutes', ({routes}, cbk) => {
+  payments.push(...routes);
+
+  return cbk(null, {fee_mtokens: '2', secret: '0e'.repeat(32)});
+});
+
+mock.method(lnService, 'probeForRoute', ({}, cbk) => {
+  return cbk(null, {route: {fee_mtokens: '2'}});
+});
+
 const method = require('./../../offers/pay_offer_invoice');
 
 const issuer = '031b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f';
@@ -57,6 +74,29 @@ const makeOfferInvoice = args => {
   .invoice;
 };
 
+// The fee of the route that was found is asked about
+const isRouteFee = args => args.fee_mtokens === '2' && args.mtokens === '1000';
+
+// An invoice that can be paid
+const payable = makeOfferInvoice({
+  network: 'bitcoin',
+  paths: [paymentPath({introduction_node: node})],
+});
+
+// Pay an invoice, and see what was paid and how many routes were paid over
+const pay = async args => {
+  payments.splice(0);
+
+  const paid = await method(args);
+
+  return {
+    fee_mtokens: paid.fee_mtokens,
+    mtokens: paid.mtokens,
+    routes: payments.length,
+    secret: paid.secret,
+  };
+};
+
 // Make a fake LND that fails to look up channels
 const makeTestLnd = () => {
   const lnd = makeLnd({});
@@ -101,6 +141,68 @@ const tests = [
     args: {invoice: 'lni1', lnd: {}, max_fee_mtokens: '0'},
     description: 'An invoice that cannot be read is not paid',
     error: [400, 'ExpectedValidInvoiceToPay'],
+  },
+  {
+    args: {confirm: 'confirm', invoice: 'lni1', lnd: {}},
+    description: 'Confirming a payment is a function',
+    error: [400, 'ExpectedConfirmFunctionToPayOfferInvoice'],
+  },
+  {
+    args: {confirm: ({}, cbk) => cbk(), invoice: 'lni1', lnd: {}},
+    description: 'A max fee is not needed when the payment is confirmed',
+    error: [400, 'ExpectedValidInvoiceToPay'],
+  },
+  {
+    args: {
+      confirm: ({}, cbk) => cbk(),
+      invoice: 'lni1',
+      lnd: {},
+      max_fee_mtokens: 'x',
+    },
+    description: 'A max fee given with a confirmation is millitokens',
+    error: [400, 'ExpectedMaxFeeMillitokensToPayOfferInvoice'],
+  },
+  {
+    args: {
+      confirm: (args, cbk) => cbk(null, {is_confirmed: isRouteFee(args)}),
+      invoice: payable,
+      lnd: makeTestLnd(),
+    },
+    description: 'A confirmed payment is paid over the route that was found',
+    expected: {
+      fee_mtokens: '2',
+      mtokens: '1000',
+      routes: 1,
+      secret: '0e'.repeat(32),
+    },
+  },
+  {
+    args: {invoice: payable, lnd: makeTestLnd(), max_fee_mtokens: '10'},
+    description: 'A payment is made without asking when there is a max fee',
+    expected: {
+      fee_mtokens: '2',
+      mtokens: '1000',
+      routes: 1,
+      secret: '0e'.repeat(32),
+    },
+  },
+  {
+    args: {
+      confirm: ({}, cbk) => cbk(null, {is_confirmed: false}),
+      invoice: payable,
+      lnd: makeTestLnd(),
+    },
+    description: 'A payment that is not confirmed is not made',
+    error: [400, 'PaymentOfOfferInvoiceWasNotConfirmed'],
+  },
+  {
+    args: {
+      confirm: ({}, cbk) => cbk('err'),
+      invoice: payable,
+      lnd: makeTestLnd(),
+    },
+    description: 'A payment is not made when confirming it fails',
+    error: [503, 'FailedToConfirmPaymentOfOfferInvoice', {err: 'err'}],
   },
   {
     args: {
@@ -168,8 +270,14 @@ const tests = [
   },
 ];
 
-tests.forEach(({args, description, error}) => {
+tests.forEach(({args, description, error, expected}) => {
   test(description, async () => {
-    await rejects(method(args), error, 'Got error');
+    if (!!error) {
+      await rejects(pay(args), error, 'Got error');
+
+      return deepStrictEqual(payments, [], 'Nothing was paid');
+    }
+
+    deepStrictEqual(await pay(args), expected, 'Got expected payment');
   });
 });

@@ -13,6 +13,7 @@ const isFunction = n => typeof n === 'function';
 const isLost = err => isFailed(err) && failuresOf(err).every(isRouting);
 const isMtokens = n => typeof n === 'string' && /^\d+$/.test(n);
 const isNumber = n => typeof n === 'number';
+const isOptionalMtokens = n => n === undefined || isMtokens(n);
 const isRouting = failure => isNumber(detailsOf(failure).index);
 const isTaken = err => detailsOf(err).message === taken;
 const taken = 'TradeSecretUnavailable';
@@ -37,15 +38,19 @@ const taken = 'TradeSecretUnavailable';
   not known, like when LND could not be reached while paying, is not tried
   again, as it can still succeed.
 
+  Give `confirm` to be asked before each invoice is paid, with the fee of the
+  route that was found. A fee limit is only required without it.
+
   The error `FailedToOpenPaidTradeSecret` means that the invoice was paid
   and its secret could not be opened. Its details have the `id`, `invoice`,
   and `preimage` of the payment, to show to the seller.
 
   {
     [bip353_name]: <BIP 353 Human Readable Name Offer Was Found With String>
+    [confirm]: <Confirm Payment Function> ({fee_mtokens, mtokens}, cbk) => {}
     [convert_fiat]: <Convert Fiat Function> ({amount, currency}, cbk) => {}
     lnd: <Authenticated LND API Object>
-    max_fee_mtokens: <Maximum Routing Fee Millitokens String>
+    [max_fee_mtokens]: <Maximum Routing Fee Millitokens String>
     [mtokens]: <Millitokens to Pay String>
     offer: <BOLT 12 Trade Offer String>
     [save_invoice]: <Save Invoice Function> ({id, invoice}, cbk) => {}
@@ -62,6 +67,17 @@ const taken = 'TradeSecretUnavailable';
     preimage: <Payment Preimage Hex String>
     secret: <Trade Secret Text String>
   }
+
+    confirm:
+    {
+      fee_mtokens: <Route Fee Millitokens String>
+      mtokens: <Invoice Amount Millitokens String>
+    }
+
+    @returns via cbk
+    {
+      is_confirmed: <Pay the Invoice Bool>
+    }
 
     convert_fiat:
     {
@@ -87,6 +103,10 @@ module.exports = (args, cbk) => {
     return asyncAuto({
       // Check arguments
       validate: cbk => {
+        if (!!args.confirm && !isFunction(args.confirm)) {
+          return cbk([400, 'ExpectedConfirmFunctionToBuyTradeSecret']);
+        }
+
         if (!!args.convert_fiat && !isFunction(args.convert_fiat)) {
           return cbk([400, 'ExpectedConvertFiatFunctionToBuyTradeSecret']);
         }
@@ -95,8 +115,13 @@ module.exports = (args, cbk) => {
           return cbk([400, 'ExpectedLndToBuyTradeSecret']);
         }
 
-        // A fee limit is required so that fees cannot run up unchecked
-        if (!isMtokens(args.max_fee_mtokens)) {
+        // A fee limit is required so that fees cannot run up unchecked,
+        // unless the fee is confirmed before paying
+        if (!args.confirm && !isMtokens(args.max_fee_mtokens)) {
+          return cbk([400, 'ExpectedMaxFeeMillitokensToBuyTradeSecret']);
+        }
+
+        if (!isOptionalMtokens(args.max_fee_mtokens)) {
           return cbk([400, 'ExpectedMaxFeeMillitokensToBuyTradeSecret']);
         }
 

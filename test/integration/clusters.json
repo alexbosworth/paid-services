@@ -1,0 +1,15 @@
+[
+  {"size": 2},
+  {"size": 3},
+  {"size": 4},
+  {"capacity": 1000000, "size": 2},
+  {"capacity": 1000000, "size": 3},
+  {"capacity": 1000000, "size": 4},
+  {
+    "channels": [
+      {"capacity": 1000000},
+      {"capacity": 1000000, "is_private": true}
+    ],
+    "size": 3
+  }
+]

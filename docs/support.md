@@ -642,7 +642,13 @@ not fit in an onion message of the size that the request arrived in:
 The recipient of a support offer:
 
 - MUST NOT reply to an invoice request in an onion message that is larger than
-    the one that the request arrived in.
+    the one that the request arrived in, other than as the next rule allows.
+- MAY reply with an invoice in a large onion message to a request to pay that
+    arrived in an onion message of the regular size, when the invoice does not
+    fit in one of the regular size with one payment path, the request has no
+    `invreq_payer_offer`, and the reply path has no more than 8 hops, for no
+    more than a small number of requests in an hour, like 20, counted over all
+    of its requests.
 - MUST treat a request as having arrived in an onion message of the regular size
     when it does not know the size of the onion message that the request arrived
     in.
@@ -653,8 +659,8 @@ The recipient of a support offer:
     `invoice_paths` and its `blinded_payinfo` in `invoice_blindedpay`, so that
     each path that is left still has its own `blinded_payinfo`, and MUST keep at
     least one path, as BOLT 12 requires.
-- MUST NOT send an invoice that does not fit in an onion message of the size
-    that its request arrived in, and SHOULD reply with an invoice error instead.
+- MUST NOT send an invoice that does not fit in the onion message that it
+    replies in, and SHOULD reply with an invoice error instead.
 - MUST set `reply_too_large`, with an empty value, in an invoice error that it
     sends instead of an invoice or a menu page that does not fit in an onion
     message of the size that the request arrived in, when it knows that the
@@ -1320,6 +1326,22 @@ never sends a large reply, so a request that it cannot answer in one of the
 regular size is always declined, and a payer with a payer offer that makes
 the invoice too large pays again without it.
 
+**Why can a few replies be larger?** Wallets that do not know this document
+do not send a request again in a large onion message, and some of them use
+long reply paths to hide where they are, which leaves too little room for
+an invoice with even one payment path: a reply path of 7 hops leaves about
+780 bytes, and an invoice with one payment path of three hops is about 940
+bytes. Such a wallet could never pay. A recipient that sends a large reply
+to no more than 20 requests in an hour has the nodes on those reply paths
+relay about 650,000 bytes in an hour more than the requesters sent, however
+many requests arrive, which is too little to be worth asking for. The limit
+is counted over all requests, since a requester has no identity to count
+by, so requests that are made only to use it up leave such wallets with an
+invoice error, as before. A request with a payer offer is from a payer that
+knows to send it again in a large onion message, so it does not use the
+limit, and a long reply path is not sent a large reply, so that not many
+nodes relay each one.
+
 **Why a `reply_too_large` record?** A payer that sends a request again in a
 large onion message makes every node on the path relay about 24 times as
 much, so it only does that when it knows that a large reply could help. Any
@@ -1383,9 +1405,10 @@ normal.
 
 Wallets that do not know this document send their invoice requests in
 onion messages of the regular size, and do not send them again in large
-ones, so they can only pay a support offer whose invoice fits in one. That
-is why a writer keeps a support offer small, and a recipient leaves out
-payment paths to make an invoice fit.
+ones, so they can only pay a support offer whose invoice fits in one, or
+when theirs is one of the few requests that the recipient replies to in a
+large one. That is why a writer keeps a support offer small, and a
+recipient leaves out payment paths to make an invoice fit.
 
 A menu can list offers of later versions and other services. A reader that
 does not support them pays them as normal offers, and does not ask for
@@ -1473,9 +1496,10 @@ send a reply of their own, and a reply path that is used for more than one
 request lets the recipient of one request answer another. A forged page
 still needs the recipient's signature to be used.
 
-**Amplification.** A recipient never replies in a larger onion message than
-the request, so a request that is free to send cannot make the nodes on its
-reply path relay a large onion message unless it is one. A reply path can
+**Amplification.** A recipient replies in a larger onion message than the
+request to only a few requests in an hour, so requests that are free to
+send cannot make the nodes on their reply paths relay more than a few large
+onion messages in an hour, unless the requests are large ones. A reply path can
 pass through the same node more than once, which has that node relay the
 reply more than once. Recipients can decline requests with reply paths of
 many hops, and can limit how many requests they answer, since BOLT 4 lets a
@@ -2998,8 +3022,9 @@ feb2dca9ad21
 ### Reply Size
 
 An invoice error in reply to a request to pay that arrived in an onion
-message of the regular size, whose invoice does not fit in one, with the
-`error` `InvoiceTooLarge` and `reply_too_large`:
+message of the regular size, whose invoice does not fit in one, and that is
+not sent a large reply, with the `error` `InvoiceTooLarge` and
+`reply_too_large`:
 
 ```
 050f496e766f696365546f6f4c61726765

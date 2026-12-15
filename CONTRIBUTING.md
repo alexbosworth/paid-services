@@ -8,8 +8,11 @@
 
 - `npm test` runs the unit tests with coverage. It must pass before a change
     is done.
-- Integration tests need Docker. Run them one file at a time, for example
-    `node --test test/integration/test_group.js`.
+- Integration tests need Docker. Run one file with, for example,
+    `node --test test/integration/test_group.js`. `npm run integration-tests`
+    runs them all, six files at a time, with clusters restored from
+    templates. A new cluster shape goes in `test/integration/clusters.json`.
+    The first run builds an LND image to make wallets that unlock quickly.
 - A new top-level directory goes in `package.json` `files`, and its tests go
     in the `test` script.
 
@@ -88,7 +91,7 @@
 - `network/` holds onion message and blinded path plumbing, `offers/` the
     generic BOLT 12 payer and the invoice request handling that any recipient
     needs, `support/` the support protocol, and `trades/` the trade secret
-    protocol, alongside the anchored trades.
+    protocol, alongside the closed trades.
 - `support/` and `trades/` may require `offers/`, `network/`, and
     `service_records/`, and `offers/` may require `network/` and
     `service_records/`, never the other way. `support/` and `trades/` never

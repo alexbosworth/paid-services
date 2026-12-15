@@ -1,5 +1,30 @@
 # Versions
 
+## Version 12.0.0
+
+- `buyTradeSecret`: Add `confirm` to confirm a payment with the fee of its
+    route before it is made, in place of `max_fee_mtokens`
+- `manageTrades`: Add open trades that sell secrets with a trade offer, and
+    Manage Trade to serve and restock them with their service record
+- `manageTrades`: Add buying from a trade offer, and opening the secret of a
+    paid trade invoice again
+- `payOfferInvoice`: Add `confirm` to confirm a payment with the fee of its
+    route before it is made, in place of `max_fee_mtokens`
+- `serviceSupportOffer`: Invoices expire after three days, up from an hour,
+    so that payers that add blocks to the time limit of a payment can pay
+- `serviceSupportOffer`: Send up to 20 invoices an hour in a large onion
+    message when they do not fit in a reply of the size of their request
+
+### Breaking Changes
+
+- `createAnchoredTrade`: Remove method to create an anchored open trade
+- `getAnchoredTrade`: Remove method to get an anchored open trade
+- `manageTrades`: Remove anchored open trades: listing, serving, and buying
+    them. Open trades made before this version can no longer be served or
+    bought: sell them again as a new open trade
+- `manageTrades`: Remove experimental channel trades
+- `serviceAnchoredTrades`: Remove method to serve anchored open trades
+
 ## Version 11.2.0
 
 - `buyTradeSecret`: Add method to buy the secret of a trade offer

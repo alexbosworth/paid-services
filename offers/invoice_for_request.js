@@ -12,7 +12,7 @@ const {isArray} = Array;
 const isPositive = n => /^\d+$/.test(n) && BigInt(n) > BigInt(Number());
 
 /** Create an LND invoice with blinded paths to receive the payment of an
-  invoice request, expiring in an hour
+  invoice request, expiring in three days
 
   The request has to have an amount above zero to pay.
 

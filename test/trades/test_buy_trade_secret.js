@@ -2,67 +2,14 @@ const {deepStrictEqual, rejects} = require('node:assert/strict');
 const {mock} = require('node:test');
 const {test} = require('node:test');
 
-const {createOffer} = require('invoices');
-const {createSignedInvoice} = require('invoices');
-const {createSignedInvoiceRequest} = require('invoices');
-const {createUnsignedInvoice} = require('invoices');
-const {createUnsignedInvoiceRequest} = require('invoices');
-const {pointFromScalar} = require('tiny-secp256k1');
-const {signSchnorr} = require('tiny-secp256k1');
-
+const {asKey} = require('./fixtures/make_trade_invoice');
+const {id} = require('./fixtures/make_trade_invoice');
+const {makeInvoice} = require('./fixtures/make_trade_invoice');
 const offers = require('./../../offers');
+const {preimage} = require('./fixtures/make_trade_invoice');
 const sealTradeSecret = require('./../../trades/seal_trade_secret');
 
-const id = '49cc2209d036c94d6e522c73af1fb6332a22a86b8a7722613864f5616bcaa9e4';
-const preimage = '0e'.repeat(32);
 const secret = 'The cake is in the oven';
-
-// Get the public key of a secret of 32 bytes of a number
-const asKey = n => {
-  return Buffer.from(pointFromScalar(Buffer.alloc(32, n))).toString('hex');
-};
-
-// Make a signed invoice for the payment hash, with records
-const makeInvoice = records => {
-  const {offer} = createOffer({description: 'trade', issuer_id: asKey(1)});
-
-  const request = createSignedInvoiceRequest({
-    encoded: createUnsignedInvoiceRequest({
-      offer,
-      mtokens: '1000',
-      payer_id: asKey(2),
-    })
-    .encoded,
-    secret: Buffer.alloc(32, 2).toString('hex'),
-  });
-
-  const unsigned = createUnsignedInvoice({
-    id,
-    records,
-    encoded: request.encoded,
-    paths: [{
-      base_fee_mtokens: '1000',
-      cltv_delta: 144,
-      fee_rate: 100,
-      hops: [{encrypted_data: '00', relay_key: asKey(3)}],
-      introduction_node: asKey(4),
-      key: asKey(5),
-      max_htlc_mtokens: '100000000',
-      min_htlc_mtokens: '1000',
-    }],
-  });
-
-  const signature = signSchnorr(
-    Buffer.from(unsigned.hash, 'hex'),
-    Buffer.alloc(32, 1)
-  );
-
-  return createSignedInvoice({
-    encoded: unsigned.encoded,
-    signature: Buffer.from(signature).toString('hex'),
-  })
-  .invoice;
-};
 
 // An invoice with the secret sealed to the preimage
 const sealed = makeInvoice([{
@@ -82,7 +29,9 @@ const unsealed = makeInvoice([]);
 // The invoices that the seller sends, or errors for them, the payments that
 // are made, or errors for them, the invoices that are saved, with whether
 // they were paid when they were saved, and the records added to invoice
-// requests, and whether the requests were sent in large onion messages
+// requests, and whether the requests were sent in large onion messages, and
+// the confirmations that payments were made with
+const confirms = [];
 const getErrors = [];
 const getInvoices = [];
 const largeRequests = [];
@@ -122,6 +71,7 @@ const saveInvoice = (args, cbk) => {
 };
 
 mock.method(offers, 'payOfferInvoice', (args, cbk) => {
+  confirms.push(args.confirm);
   payments.push(args.invoice);
 
   const err = payErrors.shift();
@@ -138,6 +88,7 @@ const method = require('./../../trades/buy_trade_secret');
 
 // Buy a secret from the seller that sends an invoice, and see what was paid
 const buy = async ({invoice, get_errors, pay_errors, ...args}) => {
+  confirms.splice(0);
   getErrors.splice(0, getErrors.length, ...(get_errors || []));
   getInvoices.splice(0, getInvoices.length, invoice, invoice, invoice);
   largeRequests.splice(0);
@@ -159,6 +110,9 @@ const buy = async ({invoice, get_errors, pay_errors, ...args}) => {
     tries: requestRecords.length,
   };
 };
+
+// Confirm a payment
+const confirm = ({}, cbk) => cbk(null, {is_confirmed: true});
 
 // The request record that says that the buyer can open the secret
 const tradeRecord = {type: '2000805809', value: ''};
@@ -395,10 +349,40 @@ const tests = [
     description: 'A fee limit is expected',
     error: [400, 'ExpectedMaxFeeMillitokensToBuyTradeSecret'],
   },
+  {
+    args: {confirm: 'confirm', lnd: {}, offer: 'lno1'},
+    description: 'Confirming a payment is a function',
+    error: [400, 'ExpectedConfirmFunctionToBuyTradeSecret'],
+  },
+  {
+    args: {confirm, lnd: {}, max_fee_mtokens: 'x', offer: 'lno1'},
+    description: 'A fee limit given with a confirmation is millitokens',
+    error: [400, 'ExpectedMaxFeeMillitokensToBuyTradeSecret'],
+  },
+  {
+    args: {confirm, invoice: sealed, lnd: {}, offer: 'lno1'},
+    confirmed: [confirm],
+    description: 'A payment can be confirmed in place of a fee limit',
+    expected: {
+      id,
+      preimage,
+      secret,
+      fee_mtokens: '1',
+      invoice: sealed,
+      is_paid: true,
+      mtokens: '1000',
+      payer_id: asKey(2),
+      payer_key_index: 1,
+      is_large: true,
+      records: [tradeRecord],
+      tries: 1,
+    },
+  },
 ];
 
 tests.forEach(({
   args,
+  confirmed,
   description,
   error,
   expected,
@@ -419,6 +403,11 @@ tests.forEach(({
     }
 
     deepStrictEqual(await buy(args), expected, 'Got expected result');
+
+    // The confirmation that the payment was made with is checked when given
+    if (!!confirmed) {
+      deepStrictEqual(confirms, confirmed, 'Got expected confirmations');
+    }
 
     // The invoices that were saved are checked when they are given
     if (!!saved) {

@@ -2,7 +2,6 @@ const {balancedOpenRequest} = require('./balanced');
 const {buyTradeSecret} = require('./trades');
 const {completeOffToOnSwap} = require('./swaps');
 const {confirmServiceUse} = require('./client');
-const {createAnchoredTrade} = require('./trades');
 const {createGroupChannel} = require('./groups');
 const {createGroupFanout} = require('./groups');
 const {createSupportOffer} = require('./support');
@@ -12,7 +11,6 @@ const {decodeOffToOnRestart} = require('./swaps');
 const {decodeTrade} = require('./trades');
 const {encodeOffToOnRestart} = require('./swaps');
 const {encodeTrade} = require('./trades');
-const {getAnchoredTrade} = require('./trades');
 const {getOfferInvoice} = require('./offers');
 const {getServiceSchema} = require('./client');
 const {getServicesList} = require('./client');
@@ -29,7 +27,6 @@ const {openTradeSecret} = require('./trades');
 const {payOfferInvoice} = require('./offers');
 const {requestLoopOut} = require('./swaps');
 const {schema} = require('./services');
-const {serviceAnchoredTrades} = require('./trades');
 const {servicePaidRequests} = require('./server');
 const {servicePeerRequests} = require('./p2p');
 const {serviceSupportOffer} = require('./support');
@@ -44,7 +41,6 @@ module.exports = {
   buyTradeSecret,
   completeOffToOnSwap,
   confirmServiceUse,
-  createAnchoredTrade,
   createGroupChannel,
   createGroupFanout,
   createSupportOffer,
@@ -54,7 +50,6 @@ module.exports = {
   decodeTrade,
   encodeOffToOnRestart,
   encodeTrade,
-  getAnchoredTrade,
   getOfferInvoice,
   getServiceSchema,
   getServicesList,
@@ -70,7 +65,6 @@ module.exports = {
   openTradeSecret,
   payOfferInvoice,
   requestLoopOut,
-  serviceAnchoredTrades,
   serviceIds,
   servicePaidRequests,
   servicePeerRequests,

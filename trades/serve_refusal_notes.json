@@ -1,0 +1,4 @@
+{
+  "TooManyUnpaidInvoices": "Too many invoices are unpaid, so buyers are being turned away for now",
+  "TradeSecretPayerRequired": "A wallet that cannot open secrets asked to buy, and was turned away"
+}

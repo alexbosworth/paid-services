@@ -6,6 +6,7 @@ const {parseOffer} = require('invoices');
 const {subscribeToInvoices} = require('ln-service');
 
 const decodeSupportRecord = require('./decode_support_record');
+const {defaultMaxLargeRepliesPerHour} = require('./constants');
 const {defaultMaxRequestsPerHour} = require('./constants');
 const {defaultMaxUnpaidInvoicesPerHour} = require('./constants');
 const {derivedKeyFamily} = require('./constants');
@@ -76,7 +77,7 @@ const typeRequestAmount = '82';
 
   Requests that did not arrive on an offer path are ignored. Invalid requests
   on an offer path are sent an invoice error. A request that is sent again is
-  sent the same invoice. Invoices expire after an hour, and no more than
+  sent the same invoice. Invoices expire after three days, and no more than
   `max_unpaid_invoices_per_hour` invoices made in the last hour can be
   unpaid. No more than `max_requests_per_hour` requests to pay, and as many
   menu requests, are answered in an hour. Requests over a limit are ignored.
@@ -95,10 +96,11 @@ const typeRequestAmount = '82';
   after a day, and are signed again before they expire. Menu requests with
   reply paths of more than 8 hops are ignored.
 
-  A reply is never sent in a larger onion message than its request: an
-  invoice that does not fit is sent with fewer payment paths, or as an
-  invoice error with a reply too large record, which names the payer offer
-  record when the invoice would fit without it.
+  An invoice that does not fit in an onion message of the size of its
+  request is sent with fewer payment paths, or as an invoice error with a
+  reply too large record, which names the payer offer record when the
+  invoice would fit without it. Up to 20 requests in an hour are instead
+  sent the invoice in a large onion message.
 
   A valid signed payer offer in a request is given as `payer_offer`, or as
   `payer_offer_reference`: look up the offer at the name and check it with
@@ -289,6 +291,7 @@ module.exports = args => {
   const waiting = [];
 
   let answeredCount = 0;
+  let enlargedCount = 0;
   let answeredMenusCount = 0;
   let isChecked = false;
   let isStopped = false;
@@ -511,6 +514,11 @@ module.exports = args => {
           max: maxRequests || defaultMaxRequestsPerHour,
           ms: requestsWindowMs,
         }),
+        // Requests of the regular size that get a large reply are counted
+        enlarged: unpaidInvoices({
+          max: defaultMaxLargeRepliesPerHour,
+          ms: requestsWindowMs,
+        }),
         // Menu requests that are answered are counted apart
         answered_menus: unpaidInvoices({
           max: maxRequests || defaultMaxRequestsPerHour,
@@ -700,12 +708,17 @@ module.exports = args => {
       return;
     }
 
-    // A reply is never in a larger onion message than its request
+    // A reply is in an onion message no larger than its request, other than
+    // an invoice for one of the few requests that get a larger reply
     const isRegular = !received.is_large;
 
     // A request of a size that is not known is answered as a regular one, but
     // the same request in a large onion message would not be answered larger
     const isKnownRegular = received.is_large === false;
+
+    // An invoice is sent in a reply of the size of the request, unless the
+    // request is one of the few that get a larger reply
+    const reply = {is_regular: isRegular};
 
     // Send a reply over the reply path of the request
     const send = ({type, value}, cbk) => {
@@ -840,6 +853,43 @@ module.exports = args => {
       return sendError({is_too_large: true, message: 'InvoiceTooLarge'});
     };
 
+    // A payer that sends a payer offer can send its request again in a large
+    // onion message, so its request does not get a larger reply
+    const hasPayerOffer = lengthWithoutRecord({
+      encoded: received.value,
+      type: typePayerOffer,
+    })
+    .bytes !== byteLength(received.value);
+
+    // Reply in a large onion message to a request of the regular size, for a
+    // limited number of requests in an hour: payers that do not know to send
+    // the request again in a large one can then still be sent an invoice
+    const enlarge = () => {
+      // Exit early when the reply is already not limited to the regular size
+      if (!reply.is_regular) {
+        return true;
+      }
+
+      // Exit early when the payer can send the request again in a large one
+      if (!isKnownRegular || hasPayerOffer) {
+        return false;
+      }
+
+      // Exit early when a larger reply would be relayed by many nodes
+      if (received.reply_hops > maxReplyHops) {
+        return false;
+      }
+
+      // Exit early when too many requests got a larger reply
+      if (!state.enlarged.take({key: String(++enlargedCount)})) {
+        return false;
+      }
+
+      reply.is_regular = false;
+
+      return true;
+    };
+
     // Get the most bytes an invoice can have in a reply to the request
     const getReplyBytes = cbk => {
       // Exit early when the reply can be in a large onion message
@@ -852,7 +902,12 @@ module.exports = args => {
 
     // Send the signed invoice and tell the listener about it
     const sendInvoice = ({existing, signed}) => {
-      return send({type: typeInvoice, value: signed.encoded}, guard(err => {
+      return incoming.reply({
+        is_regular: reply.is_regular,
+        type: typeInvoice,
+        value: signed.encoded,
+      },
+      guard(err => {
         if (isTooLarge(err)) {
           return sendTooLarge({});
         }
@@ -887,7 +942,9 @@ module.exports = args => {
       // so it cannot fit when they do not. Whether it would fit without the
       // payer offer is only known once the invoice is made, so the payer
       // offer is not named here.
-      if (byteLength(received.value) - lengthSignatureRecord > bytes) {
+      const least = byteLength(received.value) - lengthSignatureRecord;
+
+      if (least > bytes && !enlarge()) {
         return sendTooLarge({});
       }
 
@@ -974,22 +1031,32 @@ module.exports = args => {
 
         const note = !args.support_note ? [] : [noteRecord()];
 
-        const fitFor = records => invoicePathsToFit({
-          bytes,
-          invoice,
-          records,
-          request,
-          paths: invoice.paths,
-          removable: typePayerOffer,
-        });
+        // The payment paths and records of the invoice that fit in a reply
+        const fitIn = room => {
+          const fitFor = records => invoicePathsToFit({
+            invoice,
+            records,
+            request,
+            bytes: room,
+            paths: invoice.paths,
+            removable: typePayerOffer,
+          });
 
-        const withNote = fitFor(note);
+          const withNote = fitFor(note);
 
-        // The note is left out when the invoice would not fit with it
-        const hasRoom = !!withNote.count || !note.length;
-        const withoutNote = () => ({...fitFor([]), records: []});
+          // The note is left out when the invoice would not fit with it
+          const hasRoom = !!withNote.count || !note.length;
+          const withoutNote = () => ({...fitFor([]), records: []});
 
-        const fit = hasRoom ? {...withNote, records: note} : withoutNote();
+          return hasRoom ? {...withNote, records: note} : withoutNote();
+        };
+
+        const sized = fitIn(reply.is_regular ? bytes : Infinity);
+
+        // An invoice that does not fit can be sent in a larger reply
+        const isEnlarged = !sized.count && enlarge();
+
+        const fit = isEnlarged ? fitIn(Infinity) : sized;
 
         // Exit early when the invoice does not fit with one payment path
         if (!fit.count) {
