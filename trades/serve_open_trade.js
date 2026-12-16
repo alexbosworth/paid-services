@@ -24,17 +24,22 @@ const expired = 'The offer expired';
 const forSale = (n, price) => `${n} ${nounFor(n)} at ${price} each`;
 const {hasOwn} = Object;
 const heldNote = 'A payment held when you stop settles when you sell again';
+const idleNote = () => `${noneNow}. ${whyNone}`;
 const {isArray} = Array;
+const isLapsed = n => !n.is_sold && !!n.is_expired;
 const isPassing = err => isArray(err) && passes(err);
 const isQuiet = at => !!at && now() - at < serveRefusalQuietMs;
 const isRivalCancel = err => isArray(err) && messageOf(err) === rivalCancel;
 const isUnsold = n => !n.is_sold && !n.is_expired;
+const lapsedNote = n => `${n} ${nounFor(n)} expired unsold. ${restock}`;
 const {max} = Math;
 const maxWaitMs = 1000 * 60 * 60 * 24;
 const messageOf = ([, message]) => message;
 const {min} = Math;
 const msUntil = date => new Date(date) - new Date();
 const newTrade = 'Create a new trade to keep selling';
+const noneLeft = () => `Nothing is left to sell. ${restock}`;
+const noneNow = 'No secret can be sold right now';
 const noRelay = "The peer of this trade cannot pass buyers' requests to you";
 const nounFor = n => n === 1 ? 'secret' : 'secrets';
 const {now} = Date;
@@ -42,21 +47,27 @@ const openNote = () => `Invoices of this trade can still be paid. ${toCancel}`;
 const passes = ([code, message]) => code >= 500 && message !== ended;
 const restartNote = ms => `Selling stopped. Starting again in ${ms / 1e3}s`;
 const restartWait = n => min(backoff(n), serveMaxRestartDelayMs);
+const restock = 'Use Add secrets in Manage Trade';
 const rivalCancel = 'TradePaymentCanceledByAnotherService';
 const rivalNote = () => `A payment went back to its buyer. ${twoWindows}`;
 const share = 'Give the offer to buyers';
 const soldOut = 'All secrets are sold. Use Add secrets in Manage Trade';
+const starting = 'Starting to sell. The offer shows once selling starts';
 const stopWith = 'Press Ctrl+C to stop';
 const toCancel = 'Enter its record in Manage Trade to cancel them';
 const toFix = 'Connect to the peer and its channel, or create a new trade';
 const twoWindows = 'This trade also sells in another window: stop it there';
 const unsold = n => `${expired} with ${n} ${nounFor(n)} unsold. ${newTrade}`;
 const waitFor = date => min(max(msUntil(date), 0), maxWaitMs);
+const whyNone = 'Each one left is being paid for, or expires too soon';
 
 /** Serve an open trade until its secrets are sold, or its offer expires
 
-  A record that is new is shown before it is served, with the `keep_private`
-  note about saving it.
+  The offer and each sale are logged. The result is given once every secret
+  is sold or the offer has expired, or as an error when serving cannot go
+  on. `request` is used to convert a price in a currency. A record that is
+  new is shown before it is served, with the `keep_private` note about
+  saving it.
 
   {
     [keep_private]: <Note About Saving the Record That is Shown String>
@@ -360,6 +371,18 @@ module.exports = (args, cbk) => {
             return args.logger.error({err});
           });
 
+          // Nothing can be sold for now, so the offer is shown with why
+          sub.idle(({offer}) => events.push(cbk => {
+            args.logger.info({
+              offer,
+              not_selling: idleNote(),
+              expires: summary.expires_at,
+              selling: stopWith,
+            });
+
+            return cbk();
+          }));
+
           sub.invoice(() => service.invoices += 1);
 
           sub.invoice_error(({message}) => refuse(message));
@@ -417,15 +440,35 @@ module.exports = (args, cbk) => {
 
           // Nothing is left to sell, so stop until the trade is restocked
           sub.sold(() => events.push(cbk => {
-            args.logger.info({sold_out: soldOut});
+            return getSecrets(secrets => {
+              // Exit early when it is not known what sold and what expired
+              if (!secrets) {
+                args.logger.info({nothing_left: noneLeft()});
 
-            finish();
+                finish();
 
-            return cbk();
+                return cbk();
+              }
+
+              const lapsed = secrets.filter(isLapsed).length;
+
+              const unsoldNote = {not_sold: lapsedNote(lapsed)};
+
+              // A secret that expired was not sold, so it is not said to be
+              args.logger.info(!lapsed ? {sold_out: soldOut} : unsoldNote);
+
+              finish();
+
+              return cbk();
+            });
           }));
 
           return;
         };
+
+        // The offer is shown once the service has looked up the invoices of
+        // the trade, which can take a while, so it is said to be starting
+        args.logger.info({status: starting});
 
         start();
 

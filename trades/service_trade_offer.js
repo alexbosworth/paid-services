@@ -152,6 +152,7 @@ const willExpire = n => !n.is_sold && !!n.expires_at && !isPast(n.expires_at);
     delivered: <Add a Secret Delivered Listener Function>
     end: <Add a Service Ended Listener Function>
     error: <Add an Error Listener Function>
+    idle: <Add a Nothing to Sell For Now Listener Function>
     invoice: <Add an Invoice Sent Listener Function>
     invoice_error: <Add an Invoice Error Sent Listener Function>
     settled: <Add a Trade Sold Now Listener Function>
@@ -231,6 +232,12 @@ const willExpire = n => !n.is_sold && !!n.expires_at && !isPast(n.expires_at);
       offer: <BOLT 12 Trade Offer String>
     }
 
+    idle:
+    @returns via cbk
+    {
+      offer: <BOLT 12 Trade Offer String>
+    }
+
     invoice:
     @returns via cbk
     {
@@ -298,6 +305,8 @@ module.exports = args => {
     throw new Error('ExpectedTradeRecordToServiceTradeOffer');
   }
 
+  // Payment hashes of the invoices that are being canceled
+  const canceling = new Set();
   // Invoices of the trade that can be paid, by payment hash
   const invoices = new Map();
   // Secret ids of the invoices being made
@@ -314,6 +323,7 @@ module.exports = args => {
     delivered: () => {},
     end: () => {},
     error: () => {},
+    idle: () => {},
     invoice: () => {},
     invoice_error: () => {},
     settled: () => {},
@@ -402,6 +412,15 @@ module.exports = args => {
     }
   };
 
+  // An invoice is no longer being canceled: the caller is told that nothing
+  // is left to sell once no invoice is, as a caller that stops then would
+  // leave a payment held on an invoice that was still to be canceled
+  const canceled = id => {
+    canceling.delete(id);
+
+    return noteWhenSold();
+  };
+
   // Cancel a hold invoice again after a wait, waiting longer each time it
   // fails, so that a payment is not left held on an invoice that is not sold
   const cancelAgain = ({delay, id, tries}) => {
@@ -411,12 +430,14 @@ module.exports = args => {
       return cancelHodlInvoice({id, lnd: args.lnd}, guard(err => {
         // Exit early when the invoice was canceled
         if (!err) {
-          return;
+          return canceled(id);
         }
 
         // Exit early when canceling failed every time
         if (tries === cancelRetryTimes) {
-          return emit('error', [503, 'FailedToCancelTradeInvoice', {err, id}]);
+          emit('error', [503, 'FailedToCancelTradeInvoice', {err, id}]);
+
+          return canceled(id);
         }
 
         return cancelAgain({id, delay: nextDelay(delay), tries: tries + 1});
@@ -429,13 +450,24 @@ module.exports = args => {
 
   // Cancel hold invoices of the trade, so that their payments fail back
   const cancel = (ids, cbk) => {
+    ids.forEach(id => canceling.add(id));
+
     return asyncEach(ids, (id, cbk) => {
       return cancelHodlInvoice({id, lnd: args.lnd}, err => {
         // An invoice that cannot be canceled is not sold, and it is canceled
         // again later: a sale does not wait for it
         if (!!err && !isStopped) {
           cancelAgain({id, delay: firstRecheckDelayMs, tries: 2});
+
+          return cbk();
         }
+
+        // Exit early when the service stopped, as nobody is told anything
+        if (isStopped) {
+          return cbk();
+        }
+
+        canceled(id);
 
         return cbk();
       });
@@ -569,6 +601,12 @@ module.exports = args => {
       return;
     }
 
+    // Exit early when an invoice is still being canceled: the caller is told
+    // once it was canceled, or could not be
+    if (!!canceling.size) {
+      return;
+    }
+
     isSoldOut = true;
 
     return emit('sold', {});
@@ -606,6 +644,51 @@ module.exports = args => {
     }));
 
     return attempt(firstDeliverDelayMs);
+  };
+
+  // Open the buyer details that are sealed in the memo of an invoice
+  const buyerOf = invoice => buyerDetailsOfInvoice({
+    invoice,
+    key: state.key,
+    service_id: state.service_id,
+  });
+
+  // A buyer that the secret is sent to after it pays cannot be sold to
+  // without a way to send the secret, like when the invoice was made by a
+  // service of the trade that had one
+  const isUndelivered = invoice => {
+    const buyer = buyerOf(invoice);
+
+    const isSent = !!buyer.payer_offer || !!buyer.is_note_delivery;
+
+    return !args.deliver && isSent;
+  };
+
+  // Tell of a sale on an invoice that this service does not watch, like one
+  // that another service of the trade made, and send its secret
+  const soldOn = ({sale, text}) => {
+    const buyer = buyerOf(sale);
+
+    emit('settled', {
+      id: sale.id,
+      mtokens: sale.held_mtokens,
+      payer_id: buyer.payer_id,
+      payer_note: buyer.note,
+      payer_offer: buyer.payer_offer,
+    });
+
+    // Exit early when the buyer opens the secret itself
+    if (!buyer.payer_offer && !buyer.is_note_delivery) {
+      return;
+    }
+
+    return deliverSale({
+      contact_secret: buyer.contact_secret,
+      id: sale.id,
+      note: buyer.note,
+      offer: buyer.payer_offer,
+      secret: text,
+    });
   };
 
   // The payment preimage of an invoice of the trade
@@ -690,9 +773,10 @@ module.exports = args => {
         const sale = findRivals.find(n => n.is_confirmed) || {};
 
         // Payments held on other invoices of this service are canceled, as
-        // the first payment that this service is told of is the one it sells
+        // the first payment that this service is told of is the one it sells.
+        // A payment whose secret could not be sent is never the one to settle
         const held = open
-          .filter(n => n.is_held && !invoices.has(n.id))
+          .filter(n => n.is_held && !invoices.has(n.id) && !isUndelivered(n))
           .map(n => n.id);
 
         // When payments are held on invoices of more than one service of the
@@ -707,6 +791,7 @@ module.exports = args => {
         try {
           return cbk(null, {
             open: uniq(ids).filter(n => n !== first),
+            winner,
             preimage: !winner ? invoice.preimage : preimageOf(winner),
             sale_id: sale.id,
             settle_id: first,
@@ -768,7 +853,7 @@ module.exports = args => {
         err => {
           // Exit early when the held payment was settled
           if (!err) {
-            return cbk(null, {});
+            return cbk(null, {is_settled: true});
           }
 
           const settled = rivals.settle_id;
@@ -777,7 +862,7 @@ module.exports = args => {
             // Another service of the trade that watches the invoice can have
             // settled the payment first, and then the secret was sold
             if (!lookupErr && !!res.is_confirmed) {
-              return cbk(null, {});
+              return cbk(null, {is_settled: true});
             }
 
             // Another service of the trade can have canceled the invoice,
@@ -829,20 +914,31 @@ module.exports = args => {
       }
 
       const isLost = !!res.settle && !!res.settle.is_lost;
+      const isSettled = !!res.settle && !!res.settle.is_settled;
       const settled = res.rivals.settle_id;
 
-      // The payment of another service was settled when it was the first
-      const elsewhere = settled !== id && !isLost ? settled : undefined;
+      // The payment of another service was settled here when it was the
+      // first. Nothing was settled here when the secret had sold before
+      const elsewhere = settled !== id && isSettled ? settled : undefined;
 
       const saleId = res.rivals.sale_id || res.recover.sale_id || elsewhere;
 
-      // Exit early when the secret was sold on another invoice: the payment
-      // that is held is failed back, and the secret is not sold again
+      // Exit early when the secret was sold on another invoice: the payments
+      // that are held for it are failed back, and the secret is not sold
+      // again
       if (!!saleId) {
+        const unsold = res.rivals.open.concat(settled).concat(id);
+
         secret.is_sold = true;
         secret.sale_id = saleId;
 
-        cancel([id], () => {});
+        cancel(uniq(unsold).filter(n => n !== saleId), () => {});
+
+        // A payment that was settled here on an invoice of another service
+        // is a sale that this service tells of, and sends the secret of
+        if (!!elsewhere) {
+          soldOn({sale: res.rivals.winner, text: secret.secret});
+        }
 
         return noteWhenSold();
       }
@@ -1185,13 +1281,6 @@ module.exports = args => {
       secrets.get(n.secret_id).sale_id = n.id;
     });
 
-    // Open the buyer details that are sealed in the memo of an invoice
-    const buyerOf = invoice => buyerDetailsOfInvoice({
-      invoice,
-      key: state.key,
-      service_id: state.service_id,
-    });
-
     // Sales from the last day to a payer offer or a payer note are sent
     // again, in case sending was cut short when the service stopped
     const recent = sales
@@ -1213,13 +1302,16 @@ module.exports = args => {
     // When every secret was sold or expired, nothing is left to pay for
     const isLeft = !isOver();
 
+    const isForSale = n => isLeft && secrets.has(n.secret_id);
+
     // Invoices for secrets that are no longer for sale are canceled, so that
-    // nothing is sold that is no longer for sale
-    const dropped = open.filter(n => !isLeft || !secrets.has(n.secret_id));
+    // nothing is sold that is no longer for sale, and so are invoices whose
+    // secret could not be sent, so that their payments go back
+    const dropped = open.filter(n => !isForSale(n) || isUndelivered(n));
 
     cancel(dropped.map(n => n.id), () => {});
 
-    const kept = open.filter(n => isLeft && secrets.has(n.secret_id));
+    const kept = open.filter(n => isForSale(n) && !isUndelivered(n));
 
     // The invoices for secrets in the record are watched, with their preimages
     kept.forEach(n => {
@@ -1264,6 +1356,13 @@ module.exports = args => {
     // The offer can be shown again when there is a secret to put in invoices
     if (!isNoneLeft()) {
       emit('start', {offer: state.offer});
+    }
+
+    // The caller is told when nothing is for sale for now, and the trade is
+    // not over: every secret left is being paid for, or expires too soon
+    // to go in a new invoice
+    if (isNoneLeft() && !isOver()) {
+      emit('idle', {offer: state.offer});
     }
 
     // Requests that arrived while the record was checked are handled now
@@ -1745,6 +1844,7 @@ module.exports = args => {
     delivered: cbk => service.delivered = cbk,
     end: cbk => service.end = cbk,
     error: cbk => service.error = cbk,
+    idle: cbk => service.idle = cbk,
     invoice: cbk => service.invoice = cbk,
     invoice_error: cbk => service.invoice_error = cbk,
     settled: cbk => service.settled = cbk,

@@ -320,16 +320,20 @@ const withHoldInvoices = ({cancels, invoices, lnd, lookups}) => {
       return cbk({details: 'unable to cancel invoice'});
     }
 
-    // A settled invoice cannot be canceled
-    if (!invoice || invoice.state === 'SETTLED') {
-      return cbk({details: 'unable to cancel invoice'});
-    }
+    // LND can take a while to cancel an invoice
+    return setTimeout(() => {
+      // A settled invoice cannot be canceled
+      if (!invoice || invoice.state === 'SETTLED') {
+        return cbk({details: 'unable to cancel invoice'});
+      }
 
-    invoice.state = 'CANCELED';
+      invoice.state = 'CANCELED';
 
-    update(invoice);
+      update(invoice);
 
-    return cbk(null, {});
+      return cbk(null, {});
+    },
+    cancels.delay_ms || Number());
   };
 
   lnd.invoices.settleInvoice = (args, cbk) => {
@@ -509,6 +513,7 @@ const openSent = ({invoice, invoices}) => {
   of messages.
 
   {
+    [cancel_delay_ms]: <Wait Before LND Cancels Milliseconds Number>
     [cancel_failures]: <Failed Invoice Cancels Before LND Cancels Number>
     [canceled_first]: {
       [sold]: [<Settled Hold Invoice of Another Service of the Trade Object>]
@@ -518,6 +523,7 @@ const openSent = ({invoice, invoices}) => {
     [get_payment_paths]: <Get Payment Paths Function>
     [invoices]: [<Hold Invoice Made Before Object>]
     [is_settled_first]: <Another Service Settles Held Payments First Bool>
+    [is_stopping_when_sold]: <Stop the Service When Nothing Is Left Bool>
     [is_note_acceptable]: <Payer Note Is Acceptable Function>
     [is_missing]: <LND Does Not Find Invoices That Are Looked Up Bool>
     [lookup_failures]: <Failed Invoice Lookups Before LND Answers Number>
@@ -557,6 +563,7 @@ const openSent = ({invoice, invoices}) => {
     sold_secrets: [<Secret of Each Sale String>]
     sold: <Nothing Left to Sell Count Number>
     sold_mtokens: [<Received Millitokens of Each Sale String>]
+    idled: <Nothing to Sell For Now Count Number>
     started: <Started Count Number>
   }
 */
@@ -572,6 +579,7 @@ const serve = async args => {
   // Cancels of invoices can fail a number of times
   const cancels = {
     canceled_first: args.canceled_first,
+    delay_ms: args.cancel_delay_ms,
     failures: args.cancel_failures || 0,
     is_settled_first: args.is_settled_first,
   };
@@ -589,6 +597,7 @@ const serve = async args => {
   const sent = [];
   const settled = [];
   const sold = [];
+  const idled = [];
   const started = [];
 
   const record = args.record || makeRecord(args.offer, args.secrets);
@@ -648,7 +657,15 @@ const serve = async args => {
       n.payer_note,
     ]);
   });
-  service.sold(() => sold.push(true));
+  service.sold(() => {
+    sold.push(true);
+
+    // A caller can stop the service once nothing is left to sell
+    if (!!args.is_stopping_when_sold) {
+      service.stop({});
+    }
+  });
+  service.idle(n => idled.push(n.offer));
   service.start(n => started.push(n.offer));
 
   await settle(msNow());
@@ -699,6 +716,7 @@ const serve = async args => {
     sold_mtokens: settled.map(n => n[4]),
     sold_secrets: settled.map(([id, payer, sold]) => sold),
     sold: sold.length,
+    idled: idled.length,
     started: started.length,
   };
 };

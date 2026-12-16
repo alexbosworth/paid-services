@@ -8,7 +8,8 @@
   "recordPointTag": "service-records/record-point",
   "recordPrefix": "626f73ff",
   "serviceTypes": {
-    "support": "1"
+    "support": "1",
+    "trade_secrets": "2975068355"
   },
   "typeKeyIndex": "4",
   "typeOfferService": "1000805805",

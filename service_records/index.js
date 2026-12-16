@@ -13,6 +13,7 @@ const readRecordKeyIndex = require('./read_record_key_index');
 const readServiceLabel = require('./read_service_label');
 const recordKeyForSecret = require('./record_key_for_secret');
 const recordPoint = require('./record_point');
+const serviceRecordType = require('./service_record_type');
 const {serviceTypes} = require('./constants');
 const truncatedAsNumber = require('./truncated_as_number');
 const withoutRecord = require('./without_record');
@@ -33,6 +34,7 @@ module.exports = {
   readServiceLabel,
   recordKeyForSecret,
   recordPoint,
+  serviceRecordType,
   serviceTypes,
   truncatedAsNumber,
   withoutRecord,

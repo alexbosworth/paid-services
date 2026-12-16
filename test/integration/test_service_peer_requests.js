@@ -15,7 +15,9 @@ const failureType = '1';
 const interval = 100;
 const records = [{type: '1', value: '01'}];
 const size = 2;
+const timeout = 5000;
 const times = 3000;
+const tries = 10;
 const type = '0';
 
 // Adding a listener for peer requests should allow responding to peer requests
@@ -50,22 +52,21 @@ test(`Listen for peer requests`, async () => {
     listener.request({type}, (req, res) => res.success({records}));
     listener.request({type: failureType}, (req, res) => res.failure(failure));
 
-    // Make a request to the server and get a success response
-    const got = await makePeerRequest({
-      type,
-      lnd: target.lnd,
-      timeout: 1000,
-      to: id,
+    // Make a request to the server and get a success response. It is tried
+    // again when it is not answered, as the server can still be starting to
+    // listen, and a node can be slow when other tests are running
+    const got = await asyncRetry({interval, times: tries}, async () => {
+      return await makePeerRequest({timeout, type, lnd: target.lnd, to: id});
     });
 
     deepStrictEqual(records, got.records, 'Got response records');
 
     // Make a request to the server and get a failure response
     const failed = makePeerRequest({
-      type: failureType,
+      timeout,
       lnd: target.lnd,
-      timeout: 1000,
       to: id,
+      type: failureType,
     });
 
     await rejects(failed, failure, 'Got failure response for failure type');

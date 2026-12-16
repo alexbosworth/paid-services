@@ -29,7 +29,7 @@
   },
   "description": "Lightning Paid Services library",
   "devDependencies": {
-    "ln-docker-daemons": "9.2.0",
+    "ln-docker-daemons": "9.2.1",
     "mock-lnd": "5.1.1"
   },
   "engines": {
@@ -71,5 +71,5 @@
     "integration-tests": "LN_DOCKER_DAEMONS_LOWSCRYPT=1 LN_DOCKER_DAEMONS_CLUSTERS=\"$(cat test/integration/clusters.json)\" node node_modules/ln-docker-daemons/cluster/run_tests.js --concurrency=6 \"test/integration/*.js\"",
     "test": "node --experimental-test-coverage --test test/actions/*.js test/balanced/*.js test/client/*.js test/config/*.js test/groups/*.js test/network/*.js test/offers/*.js test/p2p/*.js test/records/*.js test/respond/*.js test/server/*.js test/service_records/*.js test/swaps/*.js test/services/*.js test/support/*.js test/trades/*.js"
   },
-  "version": "12.0.0"
+  "version": "12.1.0"
 }

@@ -27,8 +27,10 @@ const {openTradeSecret} = require('./trades');
 const {payOfferInvoice} = require('./offers');
 const {requestLoopOut} = require('./swaps');
 const {schema} = require('./services');
+const {serveOpenTrade} = require('./trades');
 const {servicePaidRequests} = require('./server');
 const {servicePeerRequests} = require('./p2p');
+const {serviceRecordType} = require('./service_records');
 const {serviceSupportOffer} = require('./support');
 const {serviceTradeOffer} = require('./trades');
 const {startOffToOnSwap} = require('./swaps');
@@ -65,9 +67,11 @@ module.exports = {
   openTradeSecret,
   payOfferInvoice,
   requestLoopOut,
+  serveOpenTrade,
   serviceIds,
   servicePaidRequests,
   servicePeerRequests,
+  serviceRecordType,
   serviceSupportOffer,
   serviceTradeOffer,
   startOffToOnSwap,

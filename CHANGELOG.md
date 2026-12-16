@@ -1,5 +1,16 @@
 # Versions
 
+## Version 12.1.0
+
+- `serveOpenTrade`: Add method to serve an open trade from its service
+    record, like the trades menu does: it logs the offer and each sale,
+    starts again after a failure that can pass, and ends when the trade is
+    sold out or its offer expires
+- `serviceRecordType`: Add method to read which service a service record is
+    for, support or trade secrets, without opening the record
+- `serviceTradeOffer`: Add `idle` event for when the service has started and
+    no secret can go in a new invoice for now
+
 ## Version 12.0.0
 
 - `buyTradeSecret`: Add `confirm` to confirm a payment with the fee of its

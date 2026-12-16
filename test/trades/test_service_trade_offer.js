@@ -20,7 +20,7 @@ const signExpiredRequest =
 const tradeInvoicePreimage = require('./../../trades/trade_invoice_preimage');
 const tradeSecretId = require('./../../trades/trade_secret_id');
 
-const asNonce = n => Buffer.alloc(16, n + 16).toString('hex');
+const asNonce = n => n.toString(16).padStart(32, '0');
 const codeA = 'https://t.me/+AAAAAAAAAAAAAAAA';
 const codeB = 'https://t.me/+BBBBBBBBBBBBBBBB';
 const codeC = 'https://t.me/+CCCCCCCCCCCCCCCC';
@@ -35,7 +35,6 @@ const nonce = '0a'.repeat(16);
 const offer = makeOffer({});
 const payerOffer = makePayerOffer({});
 const priced = makeOffer({amount: '100', currency: 'USD'});
-const rivalNonces = Array.from({length: 64}, (_, i) => asNonce(i));
 const sha256 = hex => createHash('sha256').update(hexAsBuffer(hex));
 
 // A request from a payer of a secret number, as received on the offer path
@@ -123,8 +122,10 @@ const idOf = text => tradeSecretId({key: recordKey, secret: text}).id;
 // The memo of an invoice for a secret, with the sealed details of the buyer
 // when there is a payer offer to pay the secret back to, and a contact secret
 // when the buyer gave one
-const memoFor = (text, payerOffer, contact, note) => {
-  const memo = `trade-secret:${serviceId}:${nonce}:${idOf(text || secret)}`;
+const memoFor = (text, payerOffer, contact, note, at) => {
+  const used = at || nonce;
+
+  const memo = `trade-secret:${serviceId}:${used}:${idOf(text || secret)}`;
 
   // Exit early when there are no buyer details
   if (!payerOffer && !note) {
@@ -132,11 +133,11 @@ const memoFor = (text, payerOffer, contact, note) => {
   }
 
   const {sealed} = sealBuyerDetails({
-    nonce,
     note,
     contact_secret: contact,
     is_note_delivery: !!note,
     key: recordKey,
+    nonce: used,
     payer_id: asKey(2),
     payer_offer: payerOffer,
     service_id: serviceId,
@@ -161,9 +162,11 @@ const madeBefore = (state, text, payerOffer, settleDate, contact, note) => ({
   value_msat: '1000',
 });
 
-// Hold invoices of another service of the trade with payments held, each
-// with a nonce and so an id of its own
-const rivals = rivalNonces.map(rivalNonce => {
+// A hold invoice of another service of the trade with a payment held, for a
+// number that gives it a nonce, and so an id, of its own
+const rivalOf = number => {
+  const rivalNonce = asNonce(number);
+
   const derived = tradeInvoicePreimage({
     key: recordKey,
     nonce: rivalNonce,
@@ -173,24 +176,46 @@ const rivals = rivalNonces.map(rivalNonce => {
   return {
     ...madeBefore('ACCEPTED'),
     id: sha256(derived.preimage).digest('hex'),
-    memo: `trade-secret:${serviceId}:${rivalNonce}:${idOf(secret)}`,
+    memo: memoFor(secret, undefined, undefined, undefined, rivalNonce),
+    nonce: rivalNonce,
   };
-});
+};
+
+// The first such invoice that fits. Ids are spread evenly, so there is one
+// that fits, and trying numbers in order makes a test get the same one
+const rivalWhere = fits => {
+  for (let number = 1; ; number++) {
+    const made = rivalOf(number);
+
+    if (fits(made)) {
+      return made;
+    }
+  }
+};
 
 // A payment held by another service of the trade, on an invoice with an id
-// that sorts before, or after, the ids of the invoices made so far
-const rival = isFirst => ids => {
-  const [made] = rivals.filter(n => ids.every(id => (n.id < id) === isFirst));
+// that sorts before, or after, the ids of the invoices made so far, and that
+// can have the payer offer of a buyer that the secret is sent to
+const rival = (isFirst, sendTo) => ids => {
+  const made = rivalWhere(n => ids.every(id => (n.id < id) === isFirst));
 
-  // The invoice is a copy, as LND changes the state of its invoices
-  return {...made};
+  const memo = memoFor(secret, sendTo, undefined, undefined, made.nonce);
+
+  return {...made, memo};
 };
+
+// A payment held for a buyer that the secret is sent to, and a payment held
+// for a buyer that opens the secret itself, on an invoice with a later id
+const toSend = madeBefore('ACCEPTED', secret, payerOffer);
+
+const toOpen = rivalWhere(n => n.id > toSend.id);
 
 // What a service does when it starts and gets no messages
 const idle = {
   delivered: [],
   delivered_notes: [],
   errors: [],
+  idled: 0,
   invoice_errors: [],
   invoices: [],
   is_ended: false,
@@ -522,6 +547,7 @@ const tests = [
     description: 'Nothing is sold when the secrets left expire too soon',
     expected: {
       ...idle,
+      idled: 1,
       invoice_errors: [[undefined, 'TradeSold']],
       started: 0,
     },
@@ -568,6 +594,24 @@ const tests = [
       sold: 1,
       sold_mtokens: ['1000'],
       sold_secrets: [codeA],
+    },
+  },
+  {
+    args: {
+      offer,
+      cancel_failures: 1,
+      invoices: [
+        madeBefore('SETTLED', secret, undefined, nowSeconds()),
+        {...toOpen},
+      ],
+      is_stopping_when_sold: true,
+    },
+    description: 'A payment is canceled before a sold out trade is told of',
+    expected: {
+      ...idle,
+      invoices: ['SETTLED', 'CANCELED'],
+      sold: 1,
+      started: 0,
     },
   },
   {
@@ -976,6 +1020,20 @@ const tests = [
   {
     args: {
       offer,
+      invoices: [madeBefore('ACCEPTED', secret, payerOffer)],
+      steps: [{received: [from(3)]}],
+    },
+    description: 'A payment for a secret to send is not sold without a way',
+    expected: {
+      ...idle,
+      invoices: ['CANCELED', 'OPEN'],
+      secrets: [secret],
+      sent: [sent(1)],
+    },
+  },
+  {
+    args: {
+      offer,
       deliver: keepDelivery,
       invoices: [madeBefore('SETTLED', secret, payerOffer, nowSeconds())],
     },
@@ -1101,6 +1159,30 @@ const tests = [
   {
     args: {
       offer,
+      deliver: keepDelivery,
+      steps: [
+        {received: [from(2)]},
+        {
+          made: [
+            madeBefore('SETTLED', secret, undefined, nowSeconds()),
+            rival(true, payerOffer),
+          ],
+        },
+        {held: [0]},
+      ],
+    },
+    description: 'A payment held after a sale is not sent the secret',
+    expected: {
+      ...idle,
+      invoices: ['CANCELED', 'SETTLED', 'CANCELED'],
+      secrets: [secret],
+      sent: [sent(0)],
+      sold: 1,
+    },
+  },
+  {
+    args: {
+      offer,
       steps: [
         {received: [from(2)]},
         {made: [rival(false)]},
@@ -1136,7 +1218,75 @@ const tests = [
       invoices: ['CANCELED', 'SETTLED'],
       secrets: [secret],
       sent: [sent(0)],
+      settled: [[1, undefined]],
       sold: 1,
+      sold_mtokens: ['1000'],
+      sold_secrets: [secret],
+    },
+  },
+  {
+    args: {
+      offer,
+      deliver: keepDelivery,
+      steps: [
+        {received: [from(2)]},
+        {made: [rival(true, payerOffer)]},
+        {held: [0]},
+      ],
+    },
+    description: 'A secret is sent for a payment of another service',
+    expected: {
+      ...idle,
+      deliver_calls: [{note: undefined, offer: payerOffer, secret}],
+      delivered: [[1, payerOffer]],
+      invoices: ['CANCELED', 'SETTLED'],
+      secrets: [secret],
+      sent: [sent(0)],
+      settled: [[1, asKey(2)]],
+      settled_offers: [payerOffer],
+      sold: 1,
+      sold_mtokens: ['1000'],
+      sold_secrets: [secret],
+    },
+  },
+  {
+    args: {
+      offer,
+      cancel_delay_ms: 75,
+      steps: [
+        {received: [from(2)]},
+        {made: [rival(true, payerOffer)]},
+        {held: [0]},
+      ],
+    },
+    description: 'A payment whose secret cannot be sent is not settled',
+    expected: {
+      ...idle,
+      invoices: ['SETTLED', 'CANCELED'],
+      secrets: [secret],
+      sent: [sent(0)],
+      settled: [[0, asKey(2)]],
+      sold: 1,
+      sold_mtokens: ['1000'],
+      sold_secrets: [secret],
+    },
+  },
+  {
+    args: {
+      offer,
+      cancel_delay_ms: 75,
+      invoices: [{...toSend}, {...toOpen}],
+    },
+    description: 'A payment being canceled at the start is not settled',
+    expected: {
+      ...idle,
+      idled: 1,
+      invoices: ['CANCELED', 'SETTLED'],
+      settled: [[1, undefined]],
+      sold: 1,
+      sold_mtokens: ['1000'],
+      sold_secrets: [secret],
+      started: 0,
     },
   },
   {

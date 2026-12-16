@@ -18,6 +18,7 @@ const inMs = ms => new Date(Date.now() + ms).toISOString();
 const invoiced = {cltv_delta: 80, id: '01', mtokens: '1'};
 const newTrade = 'Create a new trade to keep selling';
 const node = '031b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f';
+const noneNow = 'No secret can be sold right now';
 const noRelay = "The peer of this trade cannot pass buyers' requests to you";
 const offer = makeOffer({});
 const offerPath = require.resolve('./../../trades/service_trade_offer');
@@ -27,9 +28,12 @@ const pathsPath = require.resolve('./../../trades/payment_paths_from_peer');
 const recordPath = require.resolve('./../../trades/get_trade_record');
 const relaysPath = require.resolve('./../../trades/get_relaying_peers');
 const request = ({}, cbk) => cbk();
+const restock = 'Use Add secrets in Manage Trade';
 const returned = `A payment went back to its buyer. ${alsoSells}`;
 const secretsPath = require.resolve('./../../trades/get_trade_secrets');
 const soldOut = 'All secrets are sold. Use Add secrets in Manage Trade';
+const starting = 'Starting to sell. The offer shows once selling starts';
+const whyNone = 'Each one left is being paid for, or expires too soon';
 
 // The listeners of the service, the errors of looking up secrets, the
 // identity of the node, the offer of the record, the payment paths that
@@ -94,7 +98,7 @@ require.cache[secretsPath].exports = ({}, cbk) => {
       secrets: [
         {is_sold: true, sale_id: 'id1', secret: 'a'},
         {is_sold: true, sale_id: 'id2', secret: 'b'},
-        {secret: 'c'},
+        {is_expired: canceling.is_lapsed, secret: 'c'},
       ],
     });
   });
@@ -106,6 +110,7 @@ require.cache[offerPath].exports = args => {
   return {
     end: cbk => service.end = cbk,
     error: cbk => service.error = cbk,
+    idle: cbk => service.idle = cbk,
     invoice: cbk => service.invoice = cbk,
     invoice_error: cbk => service.invoice_error = cbk,
     settled: cbk => service.settled = cbk,
@@ -137,6 +142,7 @@ const started = () => new Promise(resolve => setImmediate(resolve));
 // the payment paths that were made for an invoice
 const serve = async args => {
   canceling.failed = args.uncanceled || 0;
+  canceling.is_lapsed = args.is_lapsed;
   failures.splice(0, failures.length, ...(args.failures || []));
   identity.public_key = args.identity || node;
   logged.splice(0);
@@ -145,7 +151,13 @@ const serve = async args => {
   serving.offer = offerOf(args);
   stops.splice(0);
 
-  const logger = {error: n => logged.push(n), info: n => logged.push(n)};
+  // The line that says that selling is starting is in every run that
+  // serves, so it is only kept when it is looked for
+  const keep = n => !n.status || !!args.is_showing_status;
+
+  const log = n => !keep(n) ? undefined : logged.push(n);
+
+  const logger = {error: log, info: log};
 
   // The error that serving ends with is kept until it is waited for
   const ended = method({
@@ -228,6 +240,7 @@ const tests = [
   {
     args: {
       events: [['start', {offer}], ['sold', {}]],
+      is_showing_status: true,
       keep_private: 'Save the record',
       stop_old: 'Stop the old one',
     },
@@ -239,6 +252,7 @@ const tests = [
           service_record: '00',
           stop_old: 'Stop the old one',
         },
+        {status: starting},
         shown,
         {sold_out: soldOut},
       ],
@@ -263,7 +277,8 @@ const tests = [
           remaining: undefined,
           sold: undefined,
         },
-        {sold_out: soldOut},
+        {err: [503, 'Err']},
+        {nothing_left: `Nothing is left to sell. ${restock}`},
       ],
       paths: [],
       stops: 1,
@@ -294,6 +309,32 @@ const tests = [
       logged: [
         {expired: `${expired} with 1 secret unsold. ${newTrade}`},
         {not_canceled: openNote},
+      ],
+      paths: [],
+      stops: 1,
+    },
+  },
+  {
+    args: {events: [['sold', {}]], is_lapsed: true},
+    description: 'A secret that expired is not said to be sold',
+    expected: {
+      logged: [{not_sold: `1 secret expired unsold. ${restock}`}],
+      paths: [],
+      stops: 1,
+    },
+  },
+  {
+    args: {events: [['idle', {offer}], ['sold', {}]]},
+    description: 'The seller is told why when nothing can be sold for now',
+    expected: {
+      logged: [
+        {
+          offer,
+          expires: '2100-01-01T00:00:00.000Z',
+          not_selling: `${noneNow}. ${whyNone}`,
+          selling: 'Press Ctrl+C to stop',
+        },
+        {sold_out: soldOut},
       ],
       paths: [],
       stops: 1,

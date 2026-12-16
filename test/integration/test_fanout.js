@@ -18,12 +18,16 @@ const assembleGroup = require('./../../groups/fanout/assemble_fanout_group');
 const getFanoutDetails = require('./../../groups/fanout/get_fanout_details');
 const joinFanout = require('./../../groups/fanout/join_fanout');
 
+const {abs} = Math;
 const asOutpoint = utxo => `${utxo.transaction_id}:${utxo.transaction_vout}`;
 const capacity = 1e5;
+const controlChange = 4999599712;
 const count = 101;
 const feeRate = 1;
+const feeVariance = 2;
 const format = 'p2tr';
 const interval = 50;
+const isNear = (a, b) => abs(a - b) <= feeVariance;
 const outputCount = 2;
 const outputCountControl = 4;
 const size = 3;
@@ -187,7 +191,11 @@ test(`Setup joint fanout group`, async () => {
       transaction: events.broadcast.transaction,
     });
 
-    const controlExtra = components.outputs.find(n => n.tokens === 4999599712);
+    // The size of a signature can vary by a byte, and the fee with it, so
+    // the change of the control node is within a couple of tokens
+    const controlExtra = components.outputs.find(n => {
+      return isNear(n.tokens, controlChange);
+    });
     const fundedOuts = components.outputs.filter(n => n.tokens === capacity);
 
     const changeOutput1 = components.outputs
@@ -201,7 +209,10 @@ test(`Setup joint fanout group`, async () => {
     equal(fundedOuts.length, 8, 'Got expected funded outputs count');
     equal(!!changeOutput1, true, 'Got change output 1');
     equal(!!changeOutput2, true, 'Got change output 2');
-    equal(!!controlExtra, true, 'Got control change output');
+    // The outputs are said when the change is not the amount expected
+    const amounts = components.outputs.map(n => n.tokens).join(' ');
+
+    equal(!!controlExtra, true, `Got control change output: ${amounts}`);
     deepStrictEqual(ids, [events.broadcast.id, events.broadcast.id], 'Got id');
     equal(events.broadcast.id.length, 64, 'Got broadcast tx id');
     equal(!!events.broadcast.transaction, true, 'Got broadcast tx');
