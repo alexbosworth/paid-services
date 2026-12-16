@@ -1,5 +1,15 @@
 # Versions
 
+## Version 12.2.0
+
+- `serveOpenTrade`: Add `is_new` to start selling a trade that was just
+    created without looking up its past sales, and log the offer as soon as
+    selling starts
+- `serviceTradeOffer`: Add `is_new` to start without looking up the invoices
+    of a trade that was just created
+- `serviceTradeOffer`: Add `held`, `left` and `sold` counts of secrets to the
+    `start` and `idle` events
+
 ## Version 12.1.0
 
 - `serveOpenTrade`: Add method to serve an open trade from its service

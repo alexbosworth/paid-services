@@ -8,6 +8,7 @@ const {returnResult} = require('asyncjs-util');
 const tradeInvoicePreimage = require('./trade_invoice_preimage');
 const tradeMemo = require('./trade_memo');
 
+const isShort = invoices => invoices.length < pageLimit;
 const marginMs = 60000;
 const pageLimit = 100;
 const sha256 = hex => createHash('sha256').update(hex, 'hex').digest('hex');
@@ -89,7 +90,9 @@ module.exports = (args, cbk) => {
               return cbk(err);
             }
 
-            token = res.next;
+            // LND gives a page that is not full only once it has looked
+            // through all of its invoices, so there is no page after it
+            token = isShort(res.invoices) ? undefined : res.next;
 
             found.push(...res.invoices);
 

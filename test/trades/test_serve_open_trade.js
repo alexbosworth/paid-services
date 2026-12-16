@@ -11,6 +11,7 @@ const tradeNotes = require('./../../trades/serve_refusal_notes');
 const alsoSells = 'This trade also sells in another window: stop it there';
 const byRecord = 'Enter its record in Manage Trade to cancel them';
 const cancelPath = require.resolve('./../../trades/cancel_trade_invoices');
+const checking = 'Looking up past sales. Buyers are answered once it is done';
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 const expired = 'The offer expired';
 const heldNote = 'A payment held when you stop settles when you sell again';
@@ -32,13 +33,12 @@ const restock = 'Use Add secrets in Manage Trade';
 const returned = `A payment went back to its buyer. ${alsoSells}`;
 const secretsPath = require.resolve('./../../trades/get_trade_secrets');
 const soldOut = 'All secrets are sold. Use Add secrets in Manage Trade';
-const starting = 'Starting to sell. The offer shows once selling starts';
 const whyNone = 'Each one left is being paid for, or expires too soon';
 
 // The listeners of the service, the errors of looking up secrets, the
 // identity of the node, the offer of the record, the payment paths that
-// were asked for, the arguments of the service, and how many times the
-// service was stopped
+// were asked for, the arguments of the service, whether each service was
+// told the trade is new, and how many times the service was stopped
 const canceling = {};
 const failures = [];
 const identity = {};
@@ -46,6 +46,7 @@ const paths = [];
 const relays = [];
 const service = {};
 const serving = {};
+const starts = [];
 const stops = [];
 
 mock.method(lnService, 'getIdentity', ({}, cbk) => cbk(null, identity));
@@ -107,6 +108,8 @@ require.cache[secretsPath].exports = ({}, cbk) => {
 require.cache[offerPath].exports = args => {
   serving.get_payment_paths = args.get_payment_paths;
 
+  starts.push(args.is_new);
+
   return {
     end: cbk => service.end = cbk,
     error: cbk => service.error = cbk,
@@ -149,11 +152,14 @@ const serve = async args => {
   paths.splice(0);
   relays.splice(0, relays.length, ...(args.relays || []));
   serving.offer = offerOf(args);
+  starts.splice(0);
   stops.splice(0);
 
-  // The line that says that selling is starting is in every run that
-  // serves, so it is only kept when it is looked for
-  const keep = n => !n.status || !!args.is_showing_status;
+  // The lines that show the offer and say that past sales are looked up are
+  // in every run that serves, so they are only kept when they are looked for
+  const isStart = n => !!n.share || !!n.status;
+
+  const keep = n => !isStart(n) || !!args.is_showing_start;
 
   const log = n => !keep(n) ? undefined : logged.push(n);
 
@@ -163,6 +169,7 @@ const serve = async args => {
   const ended = method({
     logger,
     request,
+    is_new: args.is_new,
     keep_private: args.keep_private,
     lnd: {},
     record: '00',
@@ -192,14 +199,31 @@ const serve = async args => {
     throw err;
   }
 
-  return {logged: logged.slice(), paths: paths.slice(), stops: stops.length};
+  const served = {
+    logged: logged.slice(),
+    paths: paths.slice(),
+    stops: stops.length,
+  };
+
+  // Whether each service was told that the trade is new is checked when
+  // the trade is said to be new
+  if (args.is_new !== undefined) {
+    return {...served, is_new: starts.slice()};
+  }
+
+  return served;
 };
+
+// The start of a service that sold two secrets and has one for sale
+const begun = {offer, held: 0, left: 1, sold: 2};
+
+// What is shown for sale once past sales are looked up
+const forSale = {for_sale: '1 secret at 0.00000001 each'};
 
 // What is shown when a trade starts to be served
 const shown = {
   offer,
   expires: '2100-01-01T00:00:00.000Z',
-  for_sale: '1 secret at 0.00000001 each',
   if_stopped: heldNote,
   selling: 'Press Ctrl+C to stop',
   share: 'Give the offer to buyers',
@@ -212,7 +236,7 @@ const tests = [
   {
     args: {
       events: [
-        ['start', {offer}],
+        ['start', begun],
         ['settled', {id: 'id1', mtokens: '2000000'}],
         ['error', [503, 'ErrorSendingInvoice']],
         ['settled', {id: 'id2', mtokens: '499'}],
@@ -223,7 +247,7 @@ const tests = [
     expected: {
       logged: [
         {err: [503, 'ErrorSendingInvoice']},
-        shown,
+        forSale,
         {payment: 'id1', received: '0.00002000', remaining: 1, sold: 'a'},
         {
           payment: 'id2',
@@ -239,8 +263,8 @@ const tests = [
   },
   {
     args: {
-      events: [['start', {offer}], ['sold', {}]],
-      is_showing_status: true,
+      events: [['start', begun], ['sold', {}]],
+      is_showing_start: true,
       keep_private: 'Save the record',
       stop_old: 'Stop the old one',
     },
@@ -252,8 +276,9 @@ const tests = [
           service_record: '00',
           stop_old: 'Stop the old one',
         },
-        {status: starting},
         shown,
+        {status: checking},
+        forSale,
         {sold_out: soldOut},
       ],
       paths: [],
@@ -262,14 +287,13 @@ const tests = [
   },
   {
     args: {
-      events: [['start', {offer}], ['settled', {id: 'id1'}], ['sold', {}]],
+      events: [['start', begun], ['settled', {id: 'id1'}], ['sold', {}]],
       failures: [[503, 'Err']],
     },
-    description: 'A trade is served when its secrets cannot be counted',
+    description: 'A trade is served when its secrets cannot be looked up',
     expected: {
       logged: [
-        {err: [503, 'Err']},
-        {...shown, for_sale: undefined},
+        forSale,
         {err: [503, 'Err']},
         {
           payment: 'id1',
@@ -324,18 +348,10 @@ const tests = [
     },
   },
   {
-    args: {events: [['idle', {offer}], ['sold', {}]]},
+    args: {events: [['idle', {...begun, held: 1, left: 0}], ['sold', {}]]},
     description: 'The seller is told why when nothing can be sold for now',
     expected: {
-      logged: [
-        {
-          offer,
-          expires: '2100-01-01T00:00:00.000Z',
-          not_selling: `${noneNow}. ${whyNone}`,
-          selling: 'Press Ctrl+C to stop',
-        },
-        {sold_out: soldOut},
-      ],
+      logged: [{not_selling: `${noneNow}. ${whyNone}`}, {sold_out: soldOut}],
       paths: [],
       stops: 1,
     },
@@ -357,8 +373,8 @@ const tests = [
   {
     args: {
       steps: [
-        [['start', {offer}], ['error', [503, 'Err']], ['end']],
-        [['start', {offer}], ['sold', {}]],
+        [['start', begun], ['error', [503, 'Err']], ['end']],
+        [['start', begun], ['sold', {}]],
       ],
     },
     description: 'A service that ends on a failure is started again',
@@ -366,10 +382,67 @@ const tests = [
       logged: [
         {err: [503, 'Err']},
         {restarting: 'Selling stopped. Starting again in 0.001s'},
-        shown,
+        forSale,
         {selling_again: 'Press Ctrl+C to stop'},
         {sold_out: soldOut},
       ],
+      paths: [],
+      stops: 1,
+    },
+  },
+  {
+    args: {events: [['sold', {}]], is_showing_start: true},
+    description: 'The offer is shown before past sales are looked up',
+    expected: {
+      logged: [shown, {status: checking}, {sold_out: soldOut}],
+      paths: [],
+      stops: 1,
+    },
+  },
+  {
+    args: {
+      events: [['start', {...begun, held: 1, left: 3, sold: 0}], ['sold', {}]],
+    },
+    description: 'What is for sale is counted by the service as it starts',
+    expected: {
+      logged: [
+        {for_sale: '3 secrets at 0.00000001 each'},
+        {sold_out: soldOut},
+      ],
+      paths: [],
+      stops: 1,
+    },
+  },
+  {
+    args: {
+      is_new: true,
+      is_showing_start: true,
+      steps: [
+        [['start', begun], ['error', [503, 'Err']], ['end']],
+        [['start', begun], ['sold', {}]],
+      ],
+    },
+    description: 'A new trade is not looked up, until it is started again',
+    expected: {
+      is_new: [true, false],
+      logged: [
+        shown,
+        {err: [503, 'Err']},
+        {restarting: 'Selling stopped. Starting again in 0.001s'},
+        forSale,
+        {selling_again: 'Press Ctrl+C to stop'},
+        {sold_out: soldOut},
+      ],
+      paths: [],
+      stops: 1,
+    },
+  },
+  {
+    args: {events: [['sold', {}]], is_new: false},
+    description: 'A trade that is resumed is looked up',
+    expected: {
+      is_new: [false],
+      logged: [{sold_out: soldOut}],
       paths: [],
       stops: 1,
     },

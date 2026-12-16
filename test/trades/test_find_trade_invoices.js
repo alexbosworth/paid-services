@@ -114,6 +114,21 @@ const tests = [
       pages: [
         {created_after: since, limit: 100},
         {created_after: undefined, limit: undefined},
+      ],
+    },
+  },
+  {
+    args: {
+      invoices: listOf(99).map(n => other(createdAt + n * hourMs))
+        .concat([traded(1)])
+        .concat(listOf(20).map(n => other(createdAt - n * hourMs))),
+    },
+    description: 'A full last page is followed by a page with nothing on it',
+    expected: {
+      held: 1,
+      nonces: [asNonce(1)],
+      pages: [
+        {created_after: since, limit: 100},
         {created_after: undefined, limit: undefined},
       ],
     },
@@ -128,10 +143,7 @@ const tests = [
     expected: {
       held: 1,
       nonces: [asNonce(2)],
-      pages: [
-        {created_after: since, limit: 100},
-        {created_after: undefined, limit: undefined},
-      ],
+      pages: [{created_after: since, limit: 100}],
     },
   },
   {

@@ -67,7 +67,11 @@ require.cache[createPath].exports = ({lnd, ...args}, cbk) => {
 };
 
 require.cache[servePath].exports = (args, cbk) => {
-  served.push({keep_private: args.keep_private, record: args.record});
+  served.push({
+    is_new: args.is_new,
+    keep_private: args.keep_private,
+    record: args.record,
+  });
 
   return cbk();
 };
@@ -111,8 +115,9 @@ const create = async args => {
   };
 };
 
-// The record of a new trade is served, and shown with a note to keep it
-const serving = [{keep_private: keep, record: '00'}];
+// The record of a new trade is served as new, without a lookup of its
+// past sales, and shown with a note to keep it
+const serving = [{is_new: true, keep_private: keep, record: '00'}];
 
 const tests = [
   {

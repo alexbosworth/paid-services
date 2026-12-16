@@ -261,6 +261,11 @@ const withHoldInvoices = ({cancels, invoices, lnd, lookups}) => {
     .forEach(n => n.stream.emit('data', rpcInvoice(invoice)));
 
   lnd.invoices.addHoldInvoice = (args, cbk) => {
+    // An invoice made before past invoices were looked up is counted
+    if (!lookups.is_answered) {
+      lookups.early += 1;
+    }
+
     const id = bufferAsHex(args.hash);
     const payment = bufferAsHex(sha256(Buffer.concat([args.hash, args.hash])));
 
@@ -337,6 +342,11 @@ const withHoldInvoices = ({cancels, invoices, lnd, lookups}) => {
   };
 
   lnd.invoices.settleInvoice = (args, cbk) => {
+    // A payment settled before past invoices were looked up is counted
+    if (!lookups.is_answered) {
+      lookups.early += 1;
+    }
+
     const id = bufferAsHex(sha256(args.preimage));
 
     const invoice = invoices.find(n => n.id === id);
@@ -400,13 +410,28 @@ const withHoldInvoices = ({cancels, invoices, lnd, lookups}) => {
   };
 
   lnd.default.listInvoices = (args, cbk) => {
-    const sorted = invoices.slice().reverse().map(rpcInvoice);
+    lookups.listed += 1;
 
-    return cbk(null, {
-      first_index_offset: !sorted.length ? '0' : '1',
-      invoices: !args.index_offset ? sorted : [],
-      last_index_offset: String(sorted.length),
-    });
+    // List the invoices, newest first
+    const list = () => {
+      const sorted = invoices.slice().reverse().map(rpcInvoice);
+
+      lookups.is_answered = true;
+
+      return cbk(null, {
+        first_index_offset: !sorted.length ? '0' : '1',
+        invoices: !args.index_offset ? sorted : [],
+        last_index_offset: String(sorted.length),
+      });
+    };
+
+    // Exit early when LND lists invoices at once
+    if (!lookups.delay_ms) {
+      return list();
+    }
+
+    // Past invoices can take a while to look up, like on a node with many
+    return setTimeout(list, lookups.delay_ms);
   };
 
   // Payments are held on open invoices at once, as when buyers pay them,
@@ -522,10 +547,13 @@ const openSent = ({invoice, invoices}) => {
     [deliver]: <Deliver Secret Function>
     [get_payment_paths]: <Get Payment Paths Function>
     [invoices]: [<Hold Invoice Made Before Object>]
+    [is_counting]: <Give Counts of Events and Lookups Bool>
+    [is_new]: <Trade Was Just Created Bool>
     [is_settled_first]: <Another Service Settles Held Payments First Bool>
     [is_stopping_when_sold]: <Stop the Service When Nothing Is Left Bool>
     [is_note_acceptable]: <Payer Note Is Acceptable Function>
     [is_missing]: <LND Does Not Find Invoices That Are Looked Up Bool>
+    [lookup_delay_ms]: <Wait Before LND Lists Invoices Milliseconds Number>
     [lookup_failures]: <Failed Invoice Lookups Before LND Answers Number>
     [note_hint]: <Payer Note Needed Invoice Error Message String>
     offer: <Trade Offer String>
@@ -545,12 +573,21 @@ const openSent = ({invoice, invoices}) => {
 
   @returns
   {
+    [counts]: [{
+      held: <Secrets With a Held Payment Count Number>
+      left: <Secrets Left to Sell Count Number>
+      sold: <Secrets Sold Count Number>
+    }]
     delivered: [[<Invoice Number Number>, <Payer Offer String>]]
     delivered_notes: [<Payer Note of Delivered Secret String>]
     errors: [[<Error Code Number>, <Error Message String>]]
     invoice_errors: [[<Erroneous Field String>, <Message String>]]
     invoices: [<Invoice State String>]
     is_ended: <Service Ended Bool>
+    [lookups]: {
+      early: <Invoices Made or Settled Before Invoices Were Listed Number>
+      listed: <Times Invoices Were Listed Number>
+    }
     secrets: [<Opened Secret of Sent Invoice String>]
     sent: [{
       id: <Invoice Number Number>
@@ -570,10 +607,14 @@ const openSent = ({invoice, invoices}) => {
 const serve = async args => {
   const invoices = args.invoices || [];
 
-  // Lookups of invoices can fail a number of times, or find no invoice
+  // Lookups of invoices can fail a number of times, or find no invoice, and
+  // listing invoices can be slow
   const lookups = {
+    delay_ms: args.lookup_delay_ms,
+    early: 0,
     failures: args.lookup_failures || 0,
     is_missing: args.is_missing,
+    listed: 0,
   };
 
   // Cancels of invoices can fail a number of times
@@ -599,6 +640,8 @@ const serve = async args => {
   const sold = [];
   const idled = [];
   const started = [];
+  // What was sold and is left when the service started, or idled
+  const counts = [];
 
   const record = args.record || makeRecord(args.offer, args.secrets);
 
@@ -617,6 +660,7 @@ const serve = async args => {
     convert_fiat: args.convert_fiat,
     deliver: args.deliver,
     get_payment_paths: args.get_payment_paths,
+    is_new: args.is_new,
     is_note_acceptable: args.is_note_acceptable,
     note_hint: args.note_hint,
   });
@@ -665,8 +709,16 @@ const serve = async args => {
       service.stop({});
     }
   });
-  service.idle(n => idled.push(n.offer));
-  service.start(n => started.push(n.offer));
+  service.idle(n => {
+    counts.push({held: n.held, left: n.left, sold: n.sold});
+
+    return idled.push(n.offer);
+  });
+  service.start(n => {
+    counts.push({held: n.held, left: n.left, sold: n.sold});
+
+    return started.push(n.offer);
+  });
 
   await settle(msNow());
 
@@ -697,7 +749,7 @@ const serve = async args => {
 
   service.stop({});
 
-  return {
+  const served = {
     delivered,
     delivered_notes: deliveredNotes,
     errors,
@@ -718,6 +770,17 @@ const serve = async args => {
     sold: sold.length,
     idled: idled.length,
     started: started.length,
+  };
+
+  // Exit early when the counts are not looked at
+  if (!args.is_counting) {
+    return served;
+  }
+
+  return {
+    ...served,
+    counts,
+    lookups: {early: lookups.early, listed: lookups.listed},
   };
 };
 

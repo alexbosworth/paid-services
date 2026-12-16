@@ -163,8 +163,9 @@ const madeBefore = (state, text, payerOffer, settleDate, contact, note) => ({
 });
 
 // A hold invoice of another service of the trade with a payment held, for a
-// number that gives it a nonce, and so an id, of its own
-const rivalOf = number => {
+// number that gives it a nonce, and so an id, of its own, for the secret of
+// the record or another secret
+const rivalOf = (number, text) => {
   const rivalNonce = asNonce(number);
 
   const derived = tradeInvoicePreimage({
@@ -176,7 +177,7 @@ const rivalOf = number => {
   return {
     ...madeBefore('ACCEPTED'),
     id: sha256(derived.preimage).digest('hex'),
-    memo: memoFor(secret, undefined, undefined, undefined, rivalNonce),
+    memo: memoFor(text, undefined, undefined, undefined, rivalNonce),
     nonce: rivalNonce,
   };
 };
@@ -232,6 +233,12 @@ const idle = {
 
 // An invoice sent to a buyer
 const sent = (id, isRepeat) => ({id, is_repeat: !!isRepeat, mtokens: '1000'});
+
+// The counts at the start of a service with the secret of the record for sale
+const fresh = {counts: [{held: 0, left: 1, sold: 0}]};
+
+// A secret that expired before the service started
+const lapsed = {expires_at: '2020-01-01T00:00:00.000Z', secret: 'd'};
 
 const tests = [
   {
@@ -1348,6 +1355,109 @@ const tests = [
       invoices: ['OPEN', 'OPEN'],
       secrets: [secret, secret],
       sent: [sent(0), sent(1)],
+    },
+  },
+  {
+    args: {offer, is_counting: true},
+    description: 'What is left to sell is given when the service starts',
+    expected: {...idle, ...fresh, lookups: {early: 0, listed: 1}},
+  },
+  {
+    args: {
+      offer,
+      invoices: [
+        madeBefore('SETTLED', 'a', undefined, 1700000000),
+        rivalOf(2, 'b'),
+      ],
+      is_counting: true,
+      lookup_delay_ms: 10,
+      secrets: ['a', 'b', 'c', lapsed],
+    },
+    description: 'Secrets sold, held and left are counted after the lookup',
+    expected: {
+      ...idle,
+      counts: [{held: 1, left: 1, sold: 1}],
+      invoices: ['SETTLED', 'SETTLED'],
+      lookups: {early: 0, listed: 2},
+      settled: [[1, undefined]],
+      sold_mtokens: ['1000'],
+      sold_secrets: ['b'],
+    },
+  },
+  {
+    args: {
+      offer,
+      is_counting: true,
+      is_new: true,
+      steps: [{received: [from(2)]}],
+    },
+    description: 'A new trade starts selling without looking up invoices',
+    expected: {
+      ...idle,
+      ...fresh,
+      invoices: ['OPEN'],
+      lookups: {early: 1, listed: 0},
+      secrets: [secret],
+      sent: [sent(0)],
+    },
+  },
+  {
+    args: {
+      offer,
+      is_counting: true,
+      lookup_delay_ms: 50,
+      received_early: [from(2)],
+    },
+    description: 'A request that waits for a slow lookup is answered after it',
+    expected: {
+      ...idle,
+      ...fresh,
+      invoices: ['OPEN'],
+      lookups: {early: 0, listed: 1},
+      secrets: [secret],
+      sent: [sent(0)],
+    },
+  },
+  {
+    args: {
+      offer,
+      invoices: [madeBefore('SETTLED', secret, undefined, 1700000000)],
+      is_counting: true,
+      lookup_delay_ms: 50,
+      received_early: [from(2)],
+    },
+    description: 'A secret sold before is not sold while the lookup is slow',
+    expected: {
+      ...idle,
+      counts: [],
+      invoice_errors: [[undefined, 'TradeSold']],
+      invoices: ['SETTLED'],
+      lookups: {early: 0, listed: 1},
+      sold: 1,
+      started: 0,
+    },
+  },
+  {
+    args: {
+      offer,
+      invoices: [madeBefore('ACCEPTED')],
+      is_counting: true,
+      lookup_delay_ms: 50,
+      received_early: [from(3)],
+    },
+    description: 'A payment held before is sold only after a slow lookup',
+    expected: {
+      ...idle,
+      counts: [{held: 1, left: 0, sold: 0}],
+      idled: 1,
+      invoice_errors: [[undefined, 'TradeSold']],
+      invoices: ['SETTLED'],
+      lookups: {early: 0, listed: 2},
+      settled: [[0, undefined]],
+      sold: 1,
+      sold_mtokens: ['1000'],
+      sold_secrets: [secret],
+      started: 0,
     },
   },
 ];

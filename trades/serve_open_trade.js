@@ -18,6 +18,7 @@ const serviceTradeOffer = require('./service_trade_offer');
 const tradeOfferSummary = require('./trade_offer_summary');
 
 const backoff = n => serveRestartDelayMs * 2 ** n;
+const checking = 'Looking up past sales. Buyers are answered once it is done';
 const countOf = secrets => secrets.filter(isUnsold).length;
 const ended = 'NetworkMessagesSubscriptionEnded';
 const expired = 'The offer expired';
@@ -52,7 +53,6 @@ const rivalCancel = 'TradePaymentCanceledByAnotherService';
 const rivalNote = () => `A payment went back to its buyer. ${twoWindows}`;
 const share = 'Give the offer to buyers';
 const soldOut = 'All secrets are sold. Use Add secrets in Manage Trade';
-const starting = 'Starting to sell. The offer shows once selling starts';
 const stopWith = 'Press Ctrl+C to stop';
 const toCancel = 'Enter its record in Manage Trade to cancel them';
 const toFix = 'Connect to the peer and its channel, or create a new trade';
@@ -69,7 +69,13 @@ const whyNone = 'Each one left is being paid for, or expires too soon';
   new is shown before it is served, with the `keep_private` note about
   saving it.
 
+  The offer is logged as soon as selling starts, and what is for sale once
+  the past sales of the trade are looked up. Give `is_new` only for a trade
+  that was just created, to skip that lookup, as a secret that sold before
+  would be sold again.
+
   {
+    [is_new]: <Trade Was Just Created Bool>
     [keep_private]: <Note About Saving the Record That is Shown String>
     lnd: <Authenticated LND API Object>
     logger: <Winston Logger Object>
@@ -333,6 +339,9 @@ module.exports = (args, cbk) => {
               cbk);
             },
             get_payment_paths: !peer.id ? undefined : getPaths,
+            // A new trade has no invoices to look up, but one that is
+            // started again can have them by now
+            is_new: !service.sub && !!args.is_new,
             lnd: args.lnd,
             record: args.record,
           });
@@ -371,14 +380,11 @@ module.exports = (args, cbk) => {
             return args.logger.error({err});
           });
 
-          // Nothing can be sold for now, so the offer is shown with why
-          sub.idle(({offer}) => events.push(cbk => {
-            args.logger.info({
-              offer,
-              not_selling: idleNote(),
-              expires: summary.expires_at,
-              selling: stopWith,
-            });
+          // Nothing can be sold for now, so the seller is told why
+          sub.idle(() => events.push(cbk => {
+            service.is_started = true;
+
+            args.logger.info({not_selling: idleNote()});
 
             return cbk();
           }));
@@ -387,8 +393,8 @@ module.exports = (args, cbk) => {
 
           sub.invoice_error(({message}) => refuse(message));
 
-          // Show the offer to give to buyers, and what is for sale
-          sub.start(({offer}) => events.push(cbk => {
+          // Show what is for sale, now that past sales are known
+          sub.start(({left}) => events.push(cbk => {
             // Exit early when the service was started again
             if (!!service.is_started) {
               service.restarts = 0;
@@ -400,23 +406,9 @@ module.exports = (args, cbk) => {
 
             service.is_started = true;
 
-            return getSecrets(secrets => {
-              const {price} = summary;
+            args.logger.info({for_sale: forSale(left, summary.price)});
 
-              // The count is not shown when the secrets could not be read
-              const count = !secrets ? undefined : countOf(secrets);
-
-              args.logger.info({
-                offer,
-                share,
-                for_sale: !secrets ? undefined : forSale(count, price),
-                expires: summary.expires_at,
-                selling: stopWith,
-                if_stopped: heldNote,
-              });
-
-              return cbk();
-            });
+            return cbk();
           }));
 
           // Look up the secret of a sale to show what was sold
@@ -466,11 +458,25 @@ module.exports = (args, cbk) => {
           return;
         };
 
-        // The offer is shown once the service has looked up the invoices of
-        // the trade, which can take a while, so it is said to be starting
-        args.logger.info({status: starting});
-
+        // The service listens for requests from when it is started, and
+        // holds them until it knows what sold already
         start();
+
+        // The offer is in the record, so it is shown before the service
+        // looks up the past sales of the trade, which can take a while
+        args.logger.info({
+          share,
+          offer: getTrade.offer,
+          expires: summary.expires_at,
+          selling: stopWith,
+          if_stopped: heldNote,
+        });
+
+        // Buyers wait while past sales are looked up, so that nothing is
+        // sold before it is known what sold already
+        if (!args.is_new) {
+          args.logger.info({status: checking});
+        }
 
         return waitForExpiry();
       }],

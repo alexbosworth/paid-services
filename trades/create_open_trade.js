@@ -392,12 +392,14 @@ module.exports = ({ask, lnd, logger, request}, cbk) => {
       }],
 
       // Show the record that resumes the trade later, and serve the trade
-      // right away, until its secrets are sold
+      // right away, until its secrets are sold. The trade was just made, so
+      // it has no past sales to look up
       serve: ['create', ({create}, cbk) => {
         return serveOpenTrade({
           lnd,
           logger,
           request,
+          is_new: true,
           keep_private: keep,
           record: create.record,
         },

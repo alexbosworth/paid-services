@@ -107,8 +107,11 @@ const willExpire = n => !n.is_sold && !!n.expires_at && !isPast(n.expires_at);
   for the secret are canceled, also those of another service of the trade,
   so that a secret is sold once when two services run at once. Secrets sold
   before, and payments held while the service was stopped, are known again
-  when the service starts. A secret with an expiry is not sold once it has
-  expired.
+  when the service starts, by looking through the invoices of the node made
+  since the trade was created. Requests wait until then. Give `is_new` only
+  for a trade that was just created, which has no invoices yet, to start
+  without that lookup, as a secret that sold before would be sold again. A
+  secret with an expiry is not sold once it has expired.
 
   Once every secret is sold or expired, `sold` is emitted, and requests are
   sent the invoice error `TradeSold` until the service is stopped.
@@ -138,6 +141,7 @@ const willExpire = n => !n.is_sold && !!n.expires_at && !isPast(n.expires_at);
     [convert_fiat]: <Convert Fiat Function> ({amount, currency}, cbk) => {}
     [deliver]: <Deliver Secret Function> ({id, secret}, cbk) => {}
     [get_payment_paths]: <Get Payment Paths Function>
+    [is_new]: <Trade Was Just Created And Has No Invoices Bool>
     [is_note_acceptable]: <Is Note Acceptable Function> ({note}, cbk) => {}
     lnd: <Authenticated LND API Object>
     [note_hint]: <Payer Note Needed Invoice Error Message String>
@@ -229,13 +233,19 @@ const willExpire = n => !n.is_sold && !!n.expires_at && !isPast(n.expires_at);
     start:
     @returns via cbk
     {
+      held: <Secrets With a Held Payment Being Settled Count Number>
+      left: <Secrets Not Sold, Not Expired, With No Held Payment Count Number>
       offer: <BOLT 12 Trade Offer String>
+      sold: <Secrets Sold Count Number>
     }
 
     idle:
     @returns via cbk
     {
+      held: <Secrets With a Held Payment Being Settled Count Number>
+      left: <Secrets Not Sold, Not Expired, With No Held Payment Count Number>
       offer: <BOLT 12 Trade Offer String>
+      sold: <Secrets Sold Count Number>
     }
 
     invoice:
@@ -543,6 +553,22 @@ module.exports = args => {
 
     return !!secret.is_sold || (isPast(secret.expires_at) && !secret.sale_id);
   });
+
+  // Count the secrets that sold, that have a held payment being settled, and
+  // that are left to sell
+  const tally = () => {
+    const all = order.map(id => secrets.get(id));
+
+    const sold = all.filter(n => !!n.is_sold);
+
+    const unsold = all.filter(n => !n.is_sold);
+
+    const held = unsold.filter(n => !!n.sale_id);
+
+    const left = unsold.filter(n => !n.sale_id && !isPast(n.expires_at));
+
+    return {held: held.length, left: left.length, sold: sold.length};
+  };
 
   // Count the invoices for a secret, including the ones being made
   const openFor = id => {
@@ -1209,6 +1235,11 @@ module.exports = args => {
       'trade',
       ({decode, getRecordKey, trade}, cbk) =>
     {
+      // Exit early when the trade was just created, as it has no invoices
+      if (!!args.is_new) {
+        return cbk(null, {invoices: []});
+      }
+
       return findTradeInvoices({
         created_at: decode.created_at,
         key: getRecordKey.key,
@@ -1353,16 +1384,19 @@ module.exports = args => {
       return;
     }
 
+    // What sold and what is left is known now, after the lookup
+    const started = {...tally(), offer: state.offer};
+
     // The offer can be shown again when there is a secret to put in invoices
     if (!isNoneLeft()) {
-      emit('start', {offer: state.offer});
+      emit('start', started);
     }
 
     // The caller is told when nothing is for sale for now, and the trade is
     // not over: every secret left is being paid for, or expires too soon
     // to go in a new invoice
     if (isNoneLeft() && !isOver()) {
-      emit('idle', {offer: state.offer});
+      emit('idle', started);
     }
 
     // Requests that arrived while the record was checked are handled now
