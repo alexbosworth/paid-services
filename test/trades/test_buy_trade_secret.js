@@ -38,11 +38,18 @@ const largeRequests = [];
 const payErrors = [];
 const payments = [];
 const requestRecords = [];
+const resends = [];
 const savedInvoices = [];
 
 mock.method(offers, 'getOfferInvoice', (args, cbk) => {
   largeRequests.push(args.is_large);
   requestRecords.push(args.records);
+
+  // The seller is slow, so the request is sent again when the buyer can be
+  // told of it
+  if (!!args.resending) {
+    args.resending({attempt: 2, tries: args.tries});
+  }
 
   const err = getErrors.shift();
 
@@ -95,6 +102,7 @@ const buy = async ({invoice, get_errors, pay_errors, ...args}) => {
   payErrors.splice(0, payErrors.length, ...(pay_errors || []));
   payments.splice(0);
   requestRecords.splice(0);
+  resends.splice(0);
   savedInvoices.splice(0);
 
   const bought = await method(args);
@@ -196,6 +204,32 @@ const tests = [
       lnd: {},
       max_fee_mtokens: '10',
       offer: 'lno1',
+      resending: n => resends.push(n),
+      tries: 3,
+    },
+    description: 'The buyer is told when a slow seller is asked again',
+    expected: {
+      id,
+      preimage,
+      secret,
+      fee_mtokens: '1',
+      invoice: sealed,
+      is_paid: true,
+      mtokens: '1000',
+      payer_id: asKey(2),
+      payer_key_index: 1,
+      is_large: true,
+      records: [tradeRecord],
+      tries: 1,
+    },
+    resent: [{attempt: 2, tries: 3}],
+  },
+  {
+    args: {
+      invoice: sealed,
+      lnd: {},
+      max_fee_mtokens: '10',
+      offer: 'lno1',
       save_invoice: ({}, cbk) => cbk('err'),
     },
     description: 'An invoice that cannot be saved is not paid',
@@ -210,6 +244,21 @@ const tests = [
     },
     description: 'Saving an invoice is a function',
     error: [400, 'ExpectedSaveInvoiceFunctionToBuyTradeSecret'],
+  },
+  {
+    args: {
+      lnd: {},
+      max_fee_mtokens: '10',
+      offer: 'lno1',
+      resending: 'told',
+    },
+    description: 'Resending is told to a function',
+    error: [400, 'ExpectedResendingFunctionToBuyTradeSecret'],
+  },
+  {
+    args: {lnd: {}, max_fee_mtokens: '10', offer: 'lno1', tries: 1.5},
+    description: 'Tries are a whole number',
+    error: [400, 'ExpectedPositiveTriesToBuyTradeSecret'],
   },
   {
     args: {
@@ -387,6 +436,7 @@ tests.forEach(({
   error,
   expected,
   paid,
+  resent,
   saved,
   tries,
 }) => {
@@ -412,6 +462,11 @@ tests.forEach(({
     // The invoices that were saved are checked when they are given
     if (!!saved) {
       deepStrictEqual(savedInvoices, saved, 'Got expected saved invoices');
+    }
+
+    // The times the seller was asked again are checked when they are given
+    if (!!resent) {
+      deepStrictEqual(resends, resent, 'Got expected resends');
     }
   });
 });

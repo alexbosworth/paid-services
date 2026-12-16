@@ -13,6 +13,7 @@ const replyInvoiceError = require('./../../offers/reply_invoice_error');
 const {request} = require('./fixtures/request_offer_invoice');
 const {unissuedRequest} = require('./fixtures/request_offer_invoice');
 
+const attemptsAfter = n => Array.from({length: n - 1}, (_, i) => i + 2);
 const ended = [503, 'NetworkReplyListenerEnded'];
 
 // Reply to a request with the reply the fake LND has, noting that it was sent
@@ -50,6 +51,49 @@ const replyToLarge = reply => (args, cbk) => {
   return reply(args, cbk);
 };
 
+// What the caller was told as the request was sent again
+const told = [];
+
+// Tell the caller of the request being sent again
+const tellCaller = n => told.push(n);
+
+// A slow recipient is sent the request a number of times before it replies,
+// when the request is sent with the tries that it expects. There is no reply
+// to a request sent with other tries.
+const sentTimes = ({reply, times, tries}) => (args, cbk) => {
+  // Exit early when the request is not sent with the expected tries
+  if (args.tries !== tries) {
+    return cbk(ended);
+  }
+
+  // The request is sent again before the reply comes
+  attemptsAfter(times).forEach(attempt => {
+    return args.resending({attempt, tries: args.tries});
+  });
+
+  return reply(args, cbk);
+};
+
+// A recipient that says its invoice is too large to a regular request with 3
+// tries, after it was sent a number of times, and is sent the large request
+// with the tries that are left a number of times before it replies
+const slowLarge = ({large, regular, left}) => (args, cbk) => {
+  // Exit early when the request is of the regular size
+  if (!args.is_large) {
+    return sentTimes({
+      reply: replyWith('68', tooLarge),
+      times: regular,
+      tries: 3,
+    })(args, cbk);
+  }
+
+  return sentTimes({
+    reply: replyWith('66', good.encoded),
+    times: large,
+    tries: left,
+  })(args, cbk);
+};
+
 // Make a fake LND that replies to a request
 const makeLnd = reply => ({reply, sent: []});
 
@@ -65,9 +109,14 @@ const summary = reply => {
 
 // Request an invoice and see what replies there are and if a request was sent
 const requestInvoice = async args => {
+  told.splice(0);
+
   const replies = await method(args);
 
-  return {replies: replies.map(summary), sent: args.lnd.sent.length};
+  const got = {replies: replies.map(summary), sent: args.lnd.sent.length};
+
+  // What the caller was told is checked when it was told anything
+  return !told.length ? got : {...got, told: told.slice()};
 };
 
 // Make arguments to request an invoice
@@ -188,6 +237,32 @@ const tests = [
     }),
     description: 'No request is sent after the recipient answered',
     expected: {replies: [{error: 'OfferInvoiceRequestFailed'}], sent: 0},
+  },
+  {
+    args: {
+      ...makeArgs({reply: slowLarge({large: 2, left: 2, regular: 1})}),
+      resending: tellCaller,
+      tries: 3,
+    },
+    description: 'A large request is sent again with the tries that are left',
+    expected: {
+      replies: [{invoice: good.invoice}],
+      sent: 2,
+      told: [{attempt: 3, tries: 3}],
+    },
+  },
+  {
+    args: {
+      ...makeArgs({reply: slowLarge({large: 1, left: 1, regular: 3})}),
+      resending: tellCaller,
+      tries: 3,
+    },
+    description: 'A large request is sent once when no tries are left',
+    expected: {
+      replies: [{invoice: good.invoice}],
+      sent: 2,
+      told: [{attempt: 2, tries: 3}, {attempt: 3, tries: 3}],
+    },
   },
 ];
 

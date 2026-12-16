@@ -15,7 +15,9 @@ const isMtokens = n => typeof n === 'string' && /^\d+$/.test(n);
 const isNumber = n => typeof n === 'number';
 const isOptionalMtokens = n => n === undefined || isMtokens(n);
 const isRouting = failure => isNumber(detailsOf(failure).index);
+const {isSafeInteger} = Number;
 const isTaken = err => detailsOf(err).message === taken;
+const isTries = n => n === undefined || (isSafeInteger(n) && n > 0);
 const taken = 'TradeSecretUnavailable';
 
 /** Buy a trade secret from a trade offer: get an invoice, check that it has
@@ -41,6 +43,10 @@ const taken = 'TradeSecretUnavailable';
   Give `confirm` to be asked before each invoice is paid, with the fee of the
   route that was found. A fee limit is only required without it.
 
+  Give `tries` to ask the seller for an invoice again, with the same request,
+  when no answer comes within 30 seconds, as a seller can be slow to start
+  answering, and `resending` to be told before each time it asks again.
+
   The error `FailedToOpenPaidTradeSecret` means that the invoice was paid
   and its secret could not be opened. Its details have the `id`, `invoice`,
   and `preimage` of the payment, to show to the seller.
@@ -53,7 +59,9 @@ const taken = 'TradeSecretUnavailable';
     [max_fee_mtokens]: <Maximum Routing Fee Millitokens String>
     [mtokens]: <Millitokens to Pay String>
     offer: <BOLT 12 Trade Offer String>
+    [resending]: <Asking Again Function> ({attempt, tries}) => {}
     [save_invoice]: <Save Invoice Function> ({id, invoice}, cbk) => {}
+    [tries]: <Ask For an Invoice Over Each Path Up To Times Number>
   }
 
   @returns via cbk or Promise
@@ -88,6 +96,12 @@ const taken = 'TradeSecretUnavailable';
     @returns via cbk
     {
       mtokens: <Millitokens String>
+    }
+
+    resending:
+    {
+      attempt: <Ask Number, Starting From 2 Number>
+      tries: <Asks Over the Path In All Number>
     }
 
     save_invoice:
@@ -129,8 +143,16 @@ module.exports = (args, cbk) => {
           return cbk([400, 'ExpectedTradeOfferToBuyTradeSecret']);
         }
 
+        if (!!args.resending && !isFunction(args.resending)) {
+          return cbk([400, 'ExpectedResendingFunctionToBuyTradeSecret']);
+        }
+
         if (!!args.save_invoice && !isFunction(args.save_invoice)) {
           return cbk([400, 'ExpectedSaveInvoiceFunctionToBuyTradeSecret']);
+        }
+
+        if (!isTries(args.tries)) {
+          return cbk([400, 'ExpectedPositiveTriesToBuyTradeSecret']);
         }
 
         return cbk();

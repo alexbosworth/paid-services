@@ -10,15 +10,26 @@ const getPathOutbound = require('./get_path_outbound');
 
 const defaultTimeoutMs = 1000 * 30;
 const {isArray} = Array;
+const isFunction = n => typeof n === 'function';
 const isHops = n => n === undefined || (Number.isSafeInteger(n) && n > 0);
 const isPublicKey = n => typeof n === 'string' && /^[0-9A-F]{66}$/i.test(n);
+const {isSafeInteger} = Number;
+const isThenable = n => !!n && typeof n.catch === 'function';
 const isTimeout = n => Number.isSafeInteger(n) && n > 0;
+const isTries = n => n === undefined || (isSafeInteger(n) && n > 0);
 
 /** Send an onion message over a blinded path and wait for its reply
 
   The reply is the first message of one of the reply `types` that arrives on
   the reply path of the message. The request fails when no reply arrives
   within the `timeout`.
+
+  Give `tries` to send the message again when no reply arrives within the
+  `timeout`, up to that many sends in all, and `resending` to be told before
+  each send after the first. A reply to any of the sends is the reply. A
+  `resending` that throws, or rejects, does not stop the request. A send
+  again that fails does not stop a request that can still get a reply to an
+  earlier send: its failure is the error once no tries are left.
 
   The reply path goes back along the route of the message, through the nodes
   that relayed it, ending at self, so that the recipient can reach it. When
@@ -47,7 +58,9 @@ const isTimeout = n => Number.isSafeInteger(n) && n > 0;
       [introduction_node]: <Introduction Node Public Key Hex String>
       key: <First Hop Path Key Public Key Hex String>
     }
+    [resending]: <Sending Again Function> ({attempt, tries}) => {}
     [timeout]: <Reply Timeout Milliseconds Number> // Default: 30000
+    [tries]: <Send the Message Up To Times Number> // Default: 1
     types: [<Reply Message Payload Record Type Number String>]
   }
 
@@ -62,6 +75,12 @@ const isTimeout = n => Number.isSafeInteger(n) && n > 0;
       value: <Reply Message Payload Hex String>
     }
   }
+
+    resending:
+    {
+      attempt: <Send Number, Starting From 2 Number>
+      tries: <Sends In All Number>
+    }
 */
 module.exports = (args, cbk) => {
   return new Promise((resolve, reject) => {
@@ -105,8 +124,16 @@ module.exports = (args, cbk) => {
           return cbk([400, 'ExpectedMaximumReplyHopsToRequestNetworkReply']);
         }
 
+        if (!!args.resending && !isFunction(args.resending)) {
+          return cbk([400, 'ExpectedResendingFunctionToRequestNetworkReply']);
+        }
+
         if (args.timeout !== undefined && !isTimeout(args.timeout)) {
           return cbk([400, 'ExpectedPositiveTimeoutToRequestNetworkReply']);
+        }
+
+        if (!isTries(args.tries)) {
+          return cbk([400, 'ExpectedPositiveTriesToRequestNetworkReply']);
         }
 
         if (!isArray(args.types) || !args.types.length) {
@@ -178,6 +205,10 @@ module.exports = (args, cbk) => {
         'subscribe',
         ({getOutbound, replyPath, subscribe}, cbk) =>
       {
+        const sends = [];
+        const tell = args.resending || (() => {});
+        const tries = args.tries || 1;
+        let failure;
         let isFinished = false;
         let timer;
 
@@ -197,11 +228,62 @@ module.exports = (args, cbk) => {
           return cbk(err, res);
         };
 
-        // Stop waiting for a reply if things have gone on too long
-        timer = setTimeout(() => {
-          return finished([0, 'NetworkRequestTimeout']);
-        },
-        args.timeout || defaultTimeoutMs);
+        // Send the message with a reply path back the way it goes, and wait
+        // for a reply, sending again when none arrives and tries are left
+        const send = () => {
+          const sending = sendMessage({
+            inbound: getOutbound.hops,
+            is_large: !!args.is_large || undefined,
+            key: getOutbound.key,
+            lnd: args.lnd,
+            message: args.message,
+            outbound: getOutbound.outbound,
+            reply: replyPath.hops,
+          });
+
+          sends.push(sending);
+
+          // A send that fails when it is the only send ends the request, as
+          // nothing went out. Otherwise the failure is kept, as another send
+          // can still be replied to.
+          sending.catch(err => {
+            // Exit early when another send can still get a reply
+            if (sends.length > 1) {
+              failure = err;
+
+              return;
+            }
+
+            return finished(err);
+          });
+
+          timer = setTimeout(() => {
+            // Exit early when no tries are left, so things have gone on
+            // too long, or a send again failed
+            if (sends.length >= tries) {
+              return finished(failure || [0, 'NetworkRequestTimeout']);
+            }
+
+            // The caller is told that the message is sent again. A caller
+            // that throws or rejects does not stop the request.
+            try {
+              const told = tell({tries, attempt: sends.length + 1});
+
+              // A caller that rejects later is not a failure of the request
+              if (isThenable(told)) {
+                told.catch(() => {});
+              }
+            } catch (err) {}
+
+            // Exit early when the request finished while the caller was told
+            if (isFinished) {
+              return;
+            }
+
+            return send();
+          },
+          args.timeout || defaultTimeoutMs);
+        };
 
         // An error on the subscription
         subscribe.on('error', err => {
@@ -225,53 +307,40 @@ module.exports = (args, cbk) => {
             return;
           }
 
-          // Check the reply arrived on the reply path of the message
-          return asyncAuto({
-            // Get the path id of the path that the reply arrived on
-            getPathId: cbk => getPathId({
-              encrypted: received.encrypted,
-              key: received.key,
-              lnd: args.lnd,
-            },
-            cbk),
-
-            // Wait for the message to be sent to know its reply path id
-            sent: cbk => sending.then(sent => cbk(null, sent), cbk),
+          // Check the reply arrived on the reply path of a send
+          return getPathId({
+            encrypted: received.encrypted,
+            key: received.key,
+            lnd: args.lnd,
           },
           (err, res) => {
             // Exit early and keep waiting when the message cannot be read,
-            // since it can be from anyone. A failure to send is handled when
-            // sending.
-            if (!!err) {
+            // since it can be from anyone
+            if (!!err || !res.id) {
               return;
             }
 
-            // Exit early when the message came in on a different path
-            if (!res.getPathId.id || res.getPathId.id !== res.sent.reply) {
-              return;
-            }
+            const reply = {
+              type: received.message.type,
+              value: received.message.value,
+            };
 
-            return finished(null, {
-              reply: {
-                type: received.message.type,
-                value: received.message.value,
-              },
-            });
+            // The reply is taken once the send it is for is known to have
+            // its reply path, without waiting for the other sends. A failure
+            // to send is handled when sending.
+            return sends.forEach(sending => sending.then(sent => {
+              // Exit early when the reply is not on the path of this send
+              if (sent.reply !== res.id) {
+                return;
+              }
+
+              return finished(null, {reply});
+            },
+            () => {}));
           });
         });
 
-        // Send the message with a reply path back the way it goes
-        const sending = sendMessage({
-          inbound: getOutbound.hops,
-          is_large: !!args.is_large || undefined,
-          key: getOutbound.key,
-          lnd: args.lnd,
-          message: args.message,
-          outbound: getOutbound.outbound,
-          reply: replyPath.hops,
-        });
-
-        return sending.catch(err => finished(err));
+        return send();
       }],
     },
     returnResult({reject, resolve, of: 'request'}, cbk));

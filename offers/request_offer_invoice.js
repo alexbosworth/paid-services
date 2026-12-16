@@ -11,6 +11,8 @@ const {typeInvoiceRequest} = require('./constants');
 
 const isAnswered = replies => replies.some(n => !!n.error || !!n.invoice);
 const {isArray} = Array;
+const {max} = Math;
+const triesLeft = (tries, used) => max(tries - used, 1);
 
 /** Send an invoice request over an offer path and add the reply to replies
 
@@ -24,6 +26,10 @@ const {isArray} = Array;
 
   A request that is not sent large is sent once more in a large onion message
   when the recipient answers that its reply was too large for a regular one.
+
+  Give `tries` to send the request over the path again when no reply arrives
+  within the `timeout`, and `resending` to be told before each send again.
+  A request sent large uses the tries left, and is sent at least once.
 
   {
     [is_large]: <Send Request In a Large Onion Message Bool>
@@ -42,7 +48,9 @@ const {isArray} = Array;
       mtokens: <Requested Millitokens String>
       request: <BOLT 12 Invoice Request String>
     }
+    [resending]: <Sending Again Function> ({attempt, tries}) => {}
     timeout: <Wait For Reply Milliseconds Number>
+    [tries]: <Send the Request Up To Times Number>
   }
 
   @returns via cbk or Promise
@@ -66,6 +74,12 @@ const {isArray} = Array;
 */
 module.exports = (args, cbk) => {
   return new Promise((resolve, reject) => {
+    // The sends of the request over the path so far
+    const sent = {count: 1};
+
+    // Tell the caller that the request is sent again, when it wants to know
+    const tell = n => !args.resending ? undefined : args.resending(n);
+
     return asyncAuto({
       // Check arguments
       validate: cbk => {
@@ -104,7 +118,14 @@ module.exports = (args, cbk) => {
           lnd: args.lnd,
           message: {type: typeInvoiceRequest, value: args.request.encoded},
           path: args.path,
+          resending: n => {
+            // The sends are counted, so that a large send uses the rest
+            sent.count = n.attempt;
+
+            return tell(n);
+          },
           timeout: args.timeout,
+          tries: args.tries,
           types: [typeInvoice, typeInvoiceError],
         },
         cbk);
@@ -129,12 +150,19 @@ module.exports = (args, cbk) => {
           return cbk();
         }
 
+        // The large request is sent at once, as the recipient answers, and
+        // its sends go on from the sends so far
         return requestNetworkReply({
           is_large: true,
           lnd: args.lnd,
           message: {type: typeInvoiceRequest, value: args.request.encoded},
           path: args.path,
+          resending: n => tell({
+            attempt: sent.count + n.attempt,
+            tries: args.tries,
+          }),
           timeout: args.timeout,
+          tries: triesLeft(args.tries || 1, sent.count),
           types: [typeInvoice, typeInvoiceError],
         },
         cbk);

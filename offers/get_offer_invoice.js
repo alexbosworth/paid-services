@@ -19,6 +19,7 @@ const isFunction = n => typeof n === 'function';
 const isMtokens = n => typeof n === 'string' && /^[1-9]\d*$/.test(n);
 const {isSafeInteger} = Number;
 const isTimeout = n => Number.isSafeInteger(n) && n > 0;
+const isTries = n => n === undefined || (isSafeInteger(n) && n > 0);
 const placeholderPayerId = '031b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f';
 const typeSchnorr = 'schnorr';
 
@@ -39,7 +40,10 @@ const typeSchnorr = 'schnorr';
 
   The request is sent over each path of the offer in turn, waiting `timeout`
   for each, until a path gives back an invoice, or the recipient replies
-  with an invoice error, which is returned. An offer without paths has the
+  with an invoice error, which is returned. Give `tries` to send the same
+  request over a path again when no reply arrives in time, as a recipient
+  can be slow to answer, and `resending` to be told before each send again.
+  A reply to any of the sends is taken. An offer without paths has the
   request sent to its issuer id. A path that starts at the payer is sent
   from its next node. The reply path of a request goes back along its route,
   so that the recipient can reach it. The route to the start of a path is
@@ -64,7 +68,9 @@ const typeSchnorr = 'schnorr';
       type: <Invoice Request Experimental Record Type Number String>
       value: <Record Value Hex String>
     }]
-    [timeout]: <Wait For Invoice Over Each Path Milliseconds Number>
+    [resending]: <Sending Request Again Function> ({attempt, tries}) => {}
+    [timeout]: <Wait For Invoice Over Each Send Milliseconds Number>
+    [tries]: <Send the Request Over Each Path Up To Times Number>
   }
 
   @returns via cbk or Promise
@@ -106,6 +112,12 @@ const typeSchnorr = 'schnorr';
     {
       mtokens: <Millitokens String>
     }
+
+    resending:
+    {
+      attempt: <Send Number, Starting From 2 Number>
+      tries: <Sends Over the Path In All Number>
+    }
 */
 module.exports = (args, cbk) => {
   return new Promise((resolve, reject) => {
@@ -124,8 +136,16 @@ module.exports = (args, cbk) => {
           return cbk([400, 'ExpectedOfferToGetOfferInvoice']);
         }
 
+        if (!!args.resending && !isFunction(args.resending)) {
+          return cbk([400, 'ExpectedResendingFunctionToGetOfferInvoice']);
+        }
+
         if (args.timeout !== undefined && !isTimeout(args.timeout)) {
           return cbk([400, 'ExpectedTimeoutMillisecondsToGetOfferInvoice']);
+        }
+
+        if (!isTries(args.tries)) {
+          return cbk([400, 'ExpectedPositiveTriesToGetOfferInvoice']);
         }
 
         return cbk();
@@ -271,7 +291,9 @@ module.exports = (args, cbk) => {
             request,
             is_large: args.is_large,
             lnd: args.lnd,
+            resending: args.resending,
             timeout: args.timeout || defaultTimeoutMs,
+            tries: args.tries,
           },
           cbk);
         },

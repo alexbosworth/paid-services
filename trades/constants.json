@@ -1,4 +1,5 @@
 {
+  "buyRequestTries": 3,
   "buyTradeSecretTries": 3,
   "buyerDetailsTag": "paid-services/trade-buyer",
   "cancelRetryTimes": 10,

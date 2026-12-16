@@ -4,7 +4,9 @@ const {test} = require('node:test');
 const makeAsk = require('./fixtures/make_ask');
 const {makeOffer} = require('./fixtures/serve_trade_offer');
 
-const asking = 'Asking the seller for an invoice. This can take up to 30s';
+const again = n => `No answer yet. Asking again (${n} of 3)`;
+const asking = 'Asking the seller for an invoice. This can take up to 90s';
+const attemptsAfter = n => Array.from({length: n}, (_, i) => i + 2);
 const buyPath = require.resolve('./../../trades/buy_trade_secret');
 const code = 'The cake is in the oven';
 const gotInvoice = 'Got the invoice. Checking the route and fee';
@@ -18,8 +20,13 @@ const sold = {};
 
 require(buyPath);
 
-// A seller sends an invoice, which is saved, and paid when it is confirmed
+// A seller sends an invoice, which is saved, and paid when it is confirmed.
+// A slow seller is asked again before it sends the invoice.
 require.cache[buyPath].exports = (args, cbk) => {
+  attemptsAfter(sold.resends).forEach(attempt => {
+    return args.resending({attempt, tries: args.tries});
+  });
+
   return args.save_invoice({invoice: 'lni1invoice'}, () => {
     return args.confirm(payment, (err, res) => {
       if (!res.is_confirmed) {
@@ -37,11 +44,12 @@ const method = require('./../../trades/buy_open_trade');
 const logged = [];
 
 // Buy from an offer with scripted answers, and get what was asked and logged
-const buy = async ({answers, mtokens, offer, secret}) => {
+const buy = async ({answers, mtokens, offer, resends, secret}) => {
   const {ask, asked} = makeAsk({answers});
 
   payment.fee_mtokens = '1500';
   payment.mtokens = mtokens || '2000000';
+  sold.resends = resends || 0;
   sold.secret = secret || code;
 
   logged.splice(0);
@@ -122,6 +130,23 @@ const tests = [
           paid: '0.00002000',
           secret_purchased: overwritten,
         },
+      ],
+    },
+  },
+  {
+    args: {answers: [true], offer: makeOffer({}), resends: 2},
+    description: 'The buyer is told when a slow seller is asked again',
+    expected: {
+      asked: ['Pay 0.00002000 and 0.00000002 fee?'],
+      logged: [
+        {buying: 'trade', price: '0.00000001'},
+        {status: asking},
+        {status: again(2)},
+        {status: again(3)},
+        {status: gotInvoice},
+        {keep, invoice: 'lni1invoice'},
+        {status: paying},
+        {fee: '0.00000002', paid: '0.00002000', secret_purchased: code},
       ],
     },
   },

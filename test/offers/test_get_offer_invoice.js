@@ -40,15 +40,16 @@ const asKey = n => {
   return Buffer.from(pointFromScalar(Buffer.alloc(32, n))).toString('hex');
 };
 
-// Reply to a request with the reply the fake LND has for the path
-const fakeReply = ({lnd, message, path}, cbk) => {
+// Reply to a request with the reply the fake LND has for the path, which
+// can tell the payer that the request is sent again
+const fakeReply = ({lnd, message, path, resending, tries}, cbk) => {
   lnd.requested.push(path);
   lnd.sent.push(message.value);
 
   // A path that the payer made to an issuer id is replied to by the issuer
   const reply = lnd.replies[path.key] || lnd.replies[path.introduction_node];
 
-  return reply(message.value, cbk);
+  return reply(message.value, cbk, {resending, tries});
 };
 
 // Replies are faked by the path the request is sent over, so that no onion
@@ -89,6 +90,16 @@ const pricedAt = mtokens => (encoded, cbk) => {
 
 // There is no reply
 const unreplied = (encoded, cbk) => cbk(ended);
+
+// The times that the request was sent again, as the payer was told
+const resends = [];
+
+// The recipient is slow, so the request is sent again before it replies
+const slowly = (encoded, cbk, {resending, tries}) => {
+  resending({tries, attempt: 2});
+
+  return invoice(encoded, cbk);
+};
 
 // Make a fake LND of the payer with replies to requests over the first and
 // second paths, that knows of a channel when it is given. A payer key was
@@ -217,6 +228,38 @@ const tests = [
     args: {lnd: {}, offer: 'lno1', timeout: 0},
     description: 'A timeout is a number of milliseconds',
     error: [400, 'ExpectedTimeoutMillisecondsToGetOfferInvoice'],
+  },
+  {
+    args: {lnd: {}, offer: 'lno1', resending: 'told'},
+    description: 'Resending is told to a function',
+    error: [400, 'ExpectedResendingFunctionToGetOfferInvoice'],
+  },
+  {
+    args: {lnd: {}, offer: 'lno1', tries: 0},
+    description: 'Tries are a positive number',
+    error: [400, 'ExpectedPositiveTriesToGetOfferInvoice'],
+  },
+  {
+    args: {
+      mtokens,
+      offer,
+      lnd: makeTestLnd([slowly, invoice]),
+      resending: n => resends.push(n),
+      tries: 3,
+    },
+    description: 'A request is sent again to a slow recipient',
+    expected: {
+      mtokens,
+      description: 'thing',
+      features: [],
+      is_payer_key: true,
+      is_signed_by_payer: true,
+      names: [],
+      paths: [paymentPath],
+      payer_key_index: 1,
+      requested: [1],
+    },
+    resent: [{attempt: 2, tries: 3}],
   },
   {
     args: {mtokens, offer, lnd: makeTestLnd([invoice, invoice])},
@@ -592,8 +635,10 @@ const tests = [
   },
 ];
 
-tests.forEach(({args, derived, description, error, expected, requested}) => {
+tests.forEach(({args, description, error, expected, ...checks}) => {
   test(description, async () => {
+    resends.splice(0);
+
     if (!!error) {
       await rejects(method(args), error, 'Got error');
     } else {
@@ -601,13 +646,22 @@ tests.forEach(({args, derived, description, error, expected, requested}) => {
     }
 
     // The payer keys that were derived are checked when they are given
-    if (!!derived) {
+    if (!!checks.derived) {
+      const {derived} = checks;
+
       deepStrictEqual(keysDerived(args.lnd), derived, 'Got expected derived');
     }
 
     // The paths that were tried are checked when they are given
-    if (!!requested) {
+    if (!!checks.requested) {
+      const {requested} = checks;
+
       deepStrictEqual(tried(args.lnd), requested, 'Got expected paths tried');
+    }
+
+    // The times the request was sent again are checked when they are given
+    if (!!checks.resent) {
+      deepStrictEqual(resends, checks.resent, 'Got expected resends');
     }
   });
 });

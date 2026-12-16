@@ -20,7 +20,9 @@ const tradeRecord = {type: typeInvoiceRequestTradeSecret, value: String()};
     [max_fee_mtokens]: <Maximum Routing Fee Millitokens String>
     [mtokens]: <Millitokens to Pay String>
     offer: <BOLT 12 Trade Offer String>
+    [resending]: <Asking Again Function> ({attempt, tries}) => {}
     [save_invoice]: <Save Invoice Function> ({id, invoice}, cbk) => {}
+    [tries]: <Ask For an Invoice Over Each Path Up To Times Number>
   }
 
   @returns via cbk or Promise
@@ -49,6 +51,8 @@ module.exports = (args, cbk) => {
           mtokens: args.mtokens,
           offer: args.offer,
           records: [tradeRecord],
+          resending: args.resending,
+          tries: args.tries,
         },
         cbk);
       },

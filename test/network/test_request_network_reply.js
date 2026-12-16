@@ -21,20 +21,41 @@ const peer = '0379be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798
 const recipient = '02531fe6068134503d2723133227c867ac8fa6c83c537e9a44c3c5bdbdcb1fe337';
 const relay = '03462779ad4aad39514614751a71085f2f10e1c7a593e4e030efb5b8721ce55b0b';
 const replyId = '03'.repeat(32);
+const replyIds = [replyId, '05'.repeat(32), '06'.repeat(32)];
 const secret = '01'.repeat(32);
 const {sendMessage} = lnService;
-const sentWithReplyId = () => ({reply: '03'.repeat(32)});
+const sentWithReplyId = n => ({reply: replyIds[n]});
 const waitLimitMs = 1000 * 5;
 
-// Reply path ids are random, so sent messages are given a known reply path id,
-// and the reply path of a sent message is kept to check its hops
+// Reply path ids are random, so sent messages are given a known reply path
+// id by the order they are sent in, and the reply path of a sent message is
+// kept to check its hops. A send can be made to never finish, or to fail.
 lnService.sendMessage = args => {
+  const sent = args.lnd.replies.length;
+
   args.lnd.replies.push(args.reply);
 
-  return sendMessage(args).then(sentWithReplyId);
+  const sending = sendMessage(args).then(() => sentWithReplyId(sent));
+
+  // Exit early when the send never finishes, like when LND is slow to send
+  if (args.lnd.hung_send === sent) {
+    return new Promise(() => {});
+  }
+
+  // Exit early when the send fails, like when a peer went away
+  if (args.lnd.failed_send === sent) {
+    return sending.then(() => Promise.reject([503, 'FailedToSend']));
+  }
+
+  return sending;
 };
 
 const method = require('./../../network/request_network_reply');
+
+// A fake LND sent a message a number of times, or the wait is over
+const isSentTimes = (lnd, times, limit) => {
+  return sentBy(lnd).length >= times || now() >= limit;
+};
 
 // The messages that a fake LND sent
 const sentBy = lnd => lnd.calls
@@ -201,6 +222,56 @@ const sentBytes = async ({isLarge}) => {
   return {bytes: request.onion.length};
 };
 
+// Request a reply, sending it up to a number of times, with a reply that
+// can arrive on the reply path of a send once some sends were made, and get
+// the result, how many times it was sent, and what the caller was told
+const resend = async args => {
+  const lnd = makeTestLnd({});
+  const limit = now() + waitLimitMs;
+  const told = [];
+
+  // A send can never finish, or fail
+  lnd.failed_send = args.fails;
+  lnd.hung_send = args.hangs;
+
+  // The caller is told of each send again, and can throw or reject when it
+  // is told
+  const resending = n => {
+    told.push(n);
+
+    // Exit early when the caller fails later
+    if (!!args.is_rejecting) {
+      return Promise.reject(new Error('ResendingListenerFailed'));
+    }
+
+    if (!!args.is_throwing) {
+      throw new Error('ResendingListenerFailed');
+    }
+  };
+
+  const requesting = method(makeArgs({
+    lnd,
+    overrides: {resending, timeout: 50, tries: args.tries},
+  }))
+  .catch(err => ({err}));
+
+  // Wait for the sends that are made before the reply
+  while (!!args.reply_after && !isSentTimes(lnd, args.reply_after, limit)) {
+    await nextTick();
+  }
+
+  // The reply arrives on the reply path of one of the sends
+  if (!!args.reply_after) {
+    const reply = makeReceived({id: replyIds[args.reply_to], type: '66'});
+
+    subscriptionOf(lnd).emit('data', reply);
+  }
+
+  const result = await requesting;
+
+  return {result, told, sends: sentBy(lnd).length};
+};
+
 // Request a reply that never comes and check the default timeout
 const requestUntilTimeout = async ({}) => {
   const lnd = makeTestLnd({});
@@ -354,6 +425,114 @@ const tests = [
     description: 'A request without a timeout times out after 30 seconds',
     expected: {early: undefined, result: {err: [0, 'NetworkRequestTimeout']}},
     method: requestUntilTimeout,
+  },
+  {
+    args: {reply_after: 2, reply_to: 0, tries: 3},
+    description: 'A late reply to an earlier send is the reply',
+    expected: {
+      result: {reply: {type: '66', value: '0102'}},
+      sends: 2,
+      told: [{attempt: 2, tries: 3}],
+    },
+    method: resend,
+  },
+  {
+    args: {reply_after: 3, reply_to: 2, tries: 3},
+    description: 'A reply to the last send is the reply',
+    expected: {
+      result: {reply: {type: '66', value: '0102'}},
+      sends: 3,
+      told: [{attempt: 2, tries: 3}, {attempt: 3, tries: 3}],
+    },
+    method: resend,
+  },
+  {
+    args: {hangs: 1, reply_after: 2, reply_to: 0, tries: 3},
+    description: 'A reply is taken while another send has not finished',
+    expected: {
+      result: {reply: {type: '66', value: '0102'}},
+      sends: 2,
+      told: [{attempt: 2, tries: 3}],
+    },
+    method: resend,
+  },
+  {
+    args: {is_throwing: true, tries: 2},
+    description: 'A caller that throws when told does not stop the request',
+    expected: {
+      result: {err: [0, 'NetworkRequestTimeout']},
+      sends: 2,
+      told: [{attempt: 2, tries: 2}],
+    },
+    method: resend,
+  },
+  {
+    args: {is_rejecting: true, tries: 2},
+    description: 'A caller that rejects when told does not stop the request',
+    expected: {
+      result: {err: [0, 'NetworkRequestTimeout']},
+      sends: 2,
+      told: [{attempt: 2, tries: 2}],
+    },
+    method: resend,
+  },
+  {
+    args: {fails: 1, reply_after: 2, reply_to: 0, tries: 3},
+    description: 'A send again that fails does not lose a reply to another',
+    expected: {
+      result: {reply: {type: '66', value: '0102'}},
+      sends: 2,
+      told: [{attempt: 2, tries: 3}],
+    },
+    method: resend,
+  },
+  {
+    args: {fails: 1, tries: 2},
+    description: 'A send again that fails is the error once tries run out',
+    expected: {
+      result: {err: [503, 'FailedToSend']},
+      sends: 2,
+      told: [{attempt: 2, tries: 2}],
+    },
+    method: resend,
+  },
+  {
+    args: {fails: 0, tries: 2},
+    description: 'A first send that fails ends the request',
+    expected: {result: {err: [503, 'FailedToSend']}, sends: 1, told: []},
+    method: resend,
+  },
+  {
+    args: {tries: 2},
+    description: 'A request is sent again until no tries are left',
+    expected: {
+      result: {err: [0, 'NetworkRequestTimeout']},
+      sends: 2,
+      told: [{attempt: 2, tries: 2}],
+    },
+    method: resend,
+  },
+  {
+    args: {},
+    description: 'A request is sent once by default',
+    expected: {
+      result: {err: [0, 'NetworkRequestTimeout']},
+      sends: 1,
+      told: [],
+    },
+    method: resend,
+  },
+  {
+    args: {events: [], overrides: {tries: 0}},
+    description: 'Tries are a positive number',
+    expected: {err: [400, 'ExpectedPositiveTriesToRequestNetworkReply']},
+    method: request,
+  },
+  {
+    args: {events: [], overrides: {resending: true}},
+    description: 'Resending is told to a function',
+    expected: {err: [400, 'ExpectedResendingFunctionToRequestNetworkReply']},
+    method: request,
   },
   {
     args: {events: [], overrides: {max_reply_hops: 0}},

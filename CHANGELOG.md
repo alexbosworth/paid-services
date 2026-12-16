@@ -1,5 +1,13 @@
 # Versions
 
+## Version 12.3.0
+
+- `buyTradeSecret`: Add `tries` to ask a seller that does not answer for an
+    invoice again, and `resending` to be told when it is asked again
+- `getOfferInvoice`: Add `tries` to send a request again when no reply
+    arrives in time, and `resending` to be told when it is sent again
+- `manageTrades`: Buy Secret asks a seller that does not answer up to 3 times
+
 ## Version 12.2.0
 
 - `serveOpenTrade`: Add `is_new` to start selling a trade that was just
